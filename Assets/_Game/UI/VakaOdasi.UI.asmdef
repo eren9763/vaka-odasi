@@ -1,0 +1,18 @@
+{
+  "name": "VakaOdasi.UI",
+  "rootNamespace": "VakaOdasi.UI",
+  "references": [
+    "VakaOdasi.Runtime",
+    "Unity.InputSystem",
+    "Unity.TextMeshPro"
+  ],
+  "includePlatforms": [],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "overrideReferences": false,
+  "precompiledReferences": [],
+  "autoReferenced": true,
+  "defineConstraints": [],
+  "versionDefines": [],
+  "noEngineReferences": false
+}
