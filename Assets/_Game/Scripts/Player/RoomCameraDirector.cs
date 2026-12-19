@@ -10,7 +10,8 @@ namespace VakaOdasi.Player
         TransitionToFirstPerson = 1,
         FirstPersonExploration = 2,
         CorkboardFocus = 3,
-        TvFocus = 4
+        TvFocus = 4,
+        ThirdPersonSelfVerify = 5
     }
 
     public sealed class RoomCameraDirector : MonoBehaviour
@@ -110,6 +111,24 @@ namespace VakaOdasi.Player
         public void ReturnToFirstPerson()
         {
             CompleteTransitionTo(playerCameraAnchor, CameraViewMode.FirstPersonExploration, true);
+        }
+
+        public void ToggleThirdPersonSelfVerify(Transform playerRoot)
+        {
+            if (mainCamera == null || playerRoot == null) return;
+
+            if (mode == CameraViewMode.ThirdPersonSelfVerify)
+            {
+                ReturnToFirstPerson();
+                return;
+            }
+
+            mainCamera.transform.SetParent(playerRoot, false);
+            // Oyuncuyu önden-yandan 3/4 açıyla dışarıdan görecek şekilde konumlandır (el pozunu ve tutulan kağıdı doğrulamak için)
+            mainCamera.transform.localPosition = new Vector3(0.55f, 1.45f, 1.85f);
+            mainCamera.transform.localRotation = Quaternion.Euler(10f, -162f, 0f);
+            mode = CameraViewMode.ThirdPersonSelfVerify;
+            OnModeChanged?.Invoke(mode);
         }
 
         private void Update()

@@ -5,6 +5,151 @@ namespace VakaOdasi.Room
 {
     public static class ProceduralRoomTextures
     {
+        public static Texture2D CreateWoodGrainTexture(Color baseTone, Color darkGrain, int width = 256, int height = 256)
+        {
+            Texture2D tex = new Texture2D(width, height, TextureFormat.RGBA32, true);
+            tex.wrapMode = TextureWrapMode.Repeat;
+            Color[] px = new Color[width * height];
+
+            for (int y = 0; y < height; y++)
+            {
+                float ny = (float)y / height;
+                for (int x = 0; x < width; x++)
+                {
+                    float nx = (float)x / width;
+                    float wave = Mathf.Sin((nx * 14f + Mathf.PerlinNoise(nx * 3.5f, ny * 1.8f) * 2.6f) * Mathf.PI);
+                    float fine = Mathf.PerlinNoise(nx * 42f, ny * 6f) * 0.25f;
+                    float t = Mathf.Clamp01((wave * 0.5f + 0.5f) * 0.72f + fine);
+                    px[y * width + x] = Color.Lerp(darkGrain, baseTone, t);
+                }
+            }
+
+            tex.SetPixels(px);
+            tex.Apply(true, false);
+            return tex;
+        }
+
+        public static Texture2D CreateParquetFloorTexture(int width = 512, int height = 512)
+        {
+            Texture2D tex = new Texture2D(width, height, TextureFormat.RGBA32, true);
+            tex.wrapMode = TextureWrapMode.Repeat;
+            Color plankA = ColorPalette.Hex("#3E2D22");
+            Color plankB = ColorPalette.Hex("#33241B");
+            Color groove = ColorPalette.Hex("#1A130E");
+            Color[] px = new Color[width * height];
+
+            int plankH = height / 8;
+            int plankW = width / 2;
+
+            for (int y = 0; y < height; y++)
+            {
+                int rowIdx = y / plankH;
+                int offset = (rowIdx % 2) * (plankW / 2);
+                bool isHBorder = (y % plankH) < 2;
+
+                for (int x = 0; x < width; x++)
+                {
+                    int shiftedX = (x + offset) % width;
+                    bool isVBorder = (shiftedX % plankW) < 2;
+
+                    if (isHBorder || isVBorder)
+                    {
+                        px[y * width + x] = groove;
+                        continue;
+                    }
+
+                    int plankSeed = rowIdx * 7 + (shiftedX / plankW) * 13;
+                    float plankVar = ((plankSeed % 5) - 2) * 0.03f;
+                    float nx = (float)x / width;
+                    float ny = (float)y / height;
+                    float grain = Mathf.PerlinNoise(nx * 8f + plankSeed, ny * 46f) * 0.65f +
+                                  Mathf.Sin((ny * 28f + Mathf.PerlinNoise(nx * 4f, ny * 4f) * 2f) * Mathf.PI) * 0.18f;
+
+                    Color c = Color.Lerp(plankB, plankA, Mathf.Clamp01(grain + plankVar));
+                    px[y * width + x] = c;
+                }
+            }
+
+            tex.SetPixels(px);
+            tex.Apply(true, false);
+            return tex;
+        }
+
+        public static Texture2D CreatePlasterWallTexture(Color baseColor, int size = 256)
+        {
+            Texture2D tex = new Texture2D(size, size, TextureFormat.RGBA32, true);
+            tex.wrapMode = TextureWrapMode.Repeat;
+            Color[] px = new Color[size * size];
+
+            for (int y = 0; y < size; y++)
+            {
+                for (int x = 0; x < size; x++)
+                {
+                    float n1 = Mathf.PerlinNoise(x * 0.08f, y * 0.08f) - 0.5f;
+                    float n2 = Mathf.PerlinNoise(x * 0.35f + 19f, y * 0.35f + 7f) - 0.5f;
+                    float delta = n1 * 0.055f + n2 * 0.025f;
+                    px[y * size + x] = new Color(
+                        Mathf.Clamp01(baseColor.r + delta),
+                        Mathf.Clamp01(baseColor.g + delta),
+                        Mathf.Clamp01(baseColor.b + delta),
+                        1f);
+                }
+            }
+
+            tex.SetPixels(px);
+            tex.Apply(true, false);
+            return tex;
+        }
+
+        public static Texture2D CreateCorkTexture(int size = 256)
+        {
+            Texture2D tex = new Texture2D(size, size, TextureFormat.RGBA32, true);
+            tex.wrapMode = TextureWrapMode.Repeat;
+            Color lightCork = ColorPalette.Hex("#9C7452");
+            Color darkCork = ColorPalette.Hex("#6B4B32");
+            Color[] px = new Color[size * size];
+            System.Random rng = new System.Random(5123);
+
+            for (int y = 0; y < size; y++)
+            {
+                for (int x = 0; x < size; x++)
+                {
+                    float n = Mathf.PerlinNoise(x * 0.24f, y * 0.24f) * 0.6f + ((float)rng.NextDouble() * 0.4f);
+                    px[y * size + x] = Color.Lerp(darkCork, lightCork, Mathf.Clamp01(n));
+                }
+            }
+
+            tex.SetPixels(px);
+            tex.Apply(true, false);
+            return tex;
+        }
+
+        public static Texture2D CreateLeatherTexture(Color baseColor, int size = 256)
+        {
+            Texture2D tex = new Texture2D(size, size, TextureFormat.RGBA32, true);
+            tex.wrapMode = TextureWrapMode.Repeat;
+            Color[] px = new Color[size * size];
+
+            for (int y = 0; y < size; y++)
+            {
+                for (int x = 0; x < size; x++)
+                {
+                    float pebble = Mathf.PerlinNoise(x * 0.42f, y * 0.42f) - 0.5f;
+                    float crease = Mathf.PerlinNoise(x * 0.06f + 11f, y * 0.14f) - 0.5f;
+                    float d = pebble * 0.07f + crease * 0.05f;
+                    px[y * size + x] = new Color(
+                        Mathf.Clamp01(baseColor.r + d),
+                        Mathf.Clamp01(baseColor.g + d),
+                        Mathf.Clamp01(baseColor.b + d),
+                        1f);
+                }
+            }
+
+            tex.SetPixels(px);
+            tex.Apply(true, false);
+            return tex;
+        }
+
         public static Texture2D CreateTestDocumentTexture(string labelCode, string docCode, int width = 768, int height = 1024)
         {
             Texture2D tex = new Texture2D(width, height, TextureFormat.RGBA32, true);
@@ -18,10 +163,9 @@ namespace VakaOdasi.Room
             Color[] pixels = new Color[width * height];
             System.Random rng = new System.Random(labelCode.GetHashCode());
 
-            // Kâğıt lif dokusu
             for (int i = 0; i < pixels.Length; i++)
             {
-                float grain = ((float)rng.NextDouble() - 0.5f) * 0.032f;
+                float grain = ((float)rng.NextDouble() - 0.5f) * 0.028f;
                 pixels[i] = new Color(
                     Mathf.Clamp01(paper.r + grain),
                     Mathf.Clamp01(paper.g + grain * 0.9f),
@@ -45,14 +189,12 @@ namespace VakaOdasi.Room
                 }
             }
 
-            // Kenar çerçevesi ve hizalama işaretleri (registration marks)
             int pad = 42;
             DrawRect(pad, pad, width - pad * 2, 3, ink);
             DrawRect(pad, height - pad - 3, width - pad * 2, 3, ink);
             DrawRect(pad, pad, 3, height - pad * 2, ink);
             DrawRect(width - pad - 3, pad, 3, height - pad * 2, ink);
 
-            // Köşe hizalama artıları
             int[] cx = { 22, width - 22 };
             int[] cy = { 22, height - 22 };
             for (int ix = 0; ix < 2; ix++)
@@ -64,24 +206,22 @@ namespace VakaOdasi.Room
                 }
             }
 
-            // Üst başlık şeridi ve sol marj çizgisi
             DrawRect(pad + 18, height - 135, width - (pad + 18) * 2, 54, new Color(accent.r, accent.g, accent.b, 0.16f));
             DrawRect(pad + 18, height - 138, width - (pad + 18) * 2, 3, accent);
             DrawRect(pad + 78, pad + 24, 2, height - 190, margin);
 
-            // Satır çizgileri (nötr tipografi ızgarası)
             for (int y = pad + 80; y < height - 180; y += 34)
             {
                 DrawRect(pad + 24, y, width - (pad + 24) * 2, 2, rule);
             }
 
-            // Nötr blok şeritleri (gerçek dava/hikâye metni içermez)
             int seedOffset = labelCode == "A" ? 0 : (labelCode == "B" ? 1 : 2);
             DrawRect(pad + 96, height - 240, 280 + seedOffset * 40, 12, new Color(ink.r, ink.g, ink.b, 0.72f));
             DrawRect(pad + 96, height - 274, 420 - seedOffset * 30, 8, new Color(ink.r, ink.g, ink.b, 0.38f));
             DrawRect(pad + 96, height - 308, 390, 8, new Color(ink.r, ink.g, ink.b, 0.38f));
+            DrawRect(pad + 96, height - 410, 440, 8, new Color(ink.r, ink.g, ink.b, 0.32f));
+            DrawRect(pad + 96, height - 444, 360, 8, new Color(ink.r, ink.g, ink.b, 0.32f));
 
-            // Alt kısımda ölçek / kontrast test kutuları
             for (int i = 0; i < 6; i++)
             {
                 float v = 0.15f + i * 0.14f;
@@ -144,7 +284,6 @@ namespace VakaOdasi.Room
                         c = bars[barIndex];
                     }
 
-                    // Merkez kalibrasyon çemberi ve artı işareti
                     float dx = x - centerX;
                     float dy = y - centerY;
                     float dist = Mathf.Sqrt(dx * dx + dy * dy);

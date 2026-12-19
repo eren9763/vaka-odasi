@@ -26,10 +26,26 @@ namespace VakaOdasi.Services
     public sealed class LocalEvidenceService : IEvidenceService
     {
         private string heldDocumentId = string.Empty;
+        private readonly Dictionary<string, int> epochByDocumentId = new Dictionary<string, int>();
 
         public string HeldDocumentId => heldDocumentId;
+        public int CurrentOwnershipEpoch => string.IsNullOrEmpty(heldDocumentId) ? 0 : GetOwnershipEpoch(heldDocumentId);
         public bool IsHoldingDocument => !string.IsNullOrEmpty(heldDocumentId);
         public event Action<string> OnHeldDocumentChanged;
+
+        public int GetOwnershipEpoch(string documentId)
+        {
+            if (string.IsNullOrWhiteSpace(documentId)) return 0;
+            return epochByDocumentId.TryGetValue(documentId, out int ep) ? ep : 1;
+        }
+
+        public int AdvanceOwnershipEpoch(string documentId)
+        {
+            if (string.IsNullOrWhiteSpace(documentId)) return 0;
+            int next = GetOwnershipEpoch(documentId) + 1;
+            epochByDocumentId[documentId] = next;
+            return next;
+        }
 
         public bool TryPickUp(string documentId)
         {
@@ -41,6 +57,11 @@ namespace VakaOdasi.Services
             if (IsHoldingDocument && heldDocumentId != documentId)
             {
                 return false;
+            }
+
+            if (heldDocumentId != documentId)
+            {
+                AdvanceOwnershipEpoch(documentId);
             }
 
             heldDocumentId = documentId;
@@ -69,16 +90,6 @@ namespace VakaOdasi.Services
 
             heldDocumentId = string.Empty;
             OnHeldDocumentChanged?.Invoke(heldDocumentId);
-        }
-    }
-
-    public sealed class LocalStubAnnotationStore : IAnnotationStore
-    {
-        public bool IsEnabledInCurrentStage => false;
-        public string DisabledReason => "Kalem ve işaretleme araçları Aşama 1 yerel prototipte devre dışıdır.";
-
-        public void ClearAll()
-        {
         }
     }
 

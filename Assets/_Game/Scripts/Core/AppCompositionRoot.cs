@@ -39,12 +39,13 @@ namespace VakaOdasi.Core
             }
 
             var settingsStore = new PlayerPrefsSettingsStore();
+            var evidenceService = new LocalEvidenceService();
             Services = new AppServices(
                 brandConfig,
                 characterCatalog,
                 new LocalOfflineRoomService(),
-                new LocalEvidenceService(),
-                new LocalStubAnnotationStore(),
+                evidenceService,
+                new CollaborativeAnnotationService(evidenceService),
                 new FreeExplorationClock(),
                 new OfflineCommunicationService(),
                 new LocalNoCatalogEntitlementService(),
@@ -88,7 +89,11 @@ namespace VakaOdasi.Core
 
         public static void EnsureSingleAudioListener()
         {
+#if UNITY_6000_5_OR_NEWER
+            AudioListener[] listeners = FindObjectsByType<AudioListener>();
+#else
             AudioListener[] listeners = FindObjectsByType<AudioListener>(FindObjectsSortMode.None);
+#endif
             bool foundEnabled = false;
             for (int i = 0; i < listeners.Length; i++)
             {

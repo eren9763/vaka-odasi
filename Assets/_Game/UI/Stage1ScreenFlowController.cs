@@ -73,6 +73,9 @@ namespace VakaOdasi.UI
         private UiLabel hudTeamLabel;
         private Button hudInteractButton;
         private UiLabel hudInteractLabel;
+        private Button hudStandUpButton;
+        private Button hudMouseLockButton;
+        private Button hudThirdPersonButton;
         private VirtualThumbstick thumbstick;
         private LookTouchPad lookPad;
 
@@ -127,6 +130,16 @@ namespace VakaOdasi.UI
                 {
                     explorationController.SkipIntroTransition();
                 }
+
+                if (kb.lKey.wasPressedThisFrame && explorationController != null && explorationController.IsInExplorationMode && modalStack.Count == 0 && !explorationController.IsInspectingDocument)
+                {
+                    ToggleMouseLookLock();
+                }
+
+                if (kb.vKey.wasPressedThisFrame && explorationController != null && explorationController.IsInExplorationMode && modalStack.Count == 0 && !explorationController.IsInspectingDocument)
+                {
+                    ToggleThirdPersonView();
+                }
             }
         }
 
@@ -140,6 +153,7 @@ namespace VakaOdasi.UI
             explorationController.OnCorkboardExited += HandleCorkboardExited;
             explorationController.OnTvFullscreenOpened += HandleTvOpened;
             explorationController.OnCameraModeChanged += HandleCameraModeChanged;
+            explorationController.OnPlayerSeatedChanged += HandleSeatedChanged;
         }
 
         private void UnbindExplorationEvents()
@@ -152,6 +166,7 @@ namespace VakaOdasi.UI
             explorationController.OnCorkboardExited -= HandleCorkboardExited;
             explorationController.OnTvFullscreenOpened -= HandleTvOpened;
             explorationController.OnCameraModeChanged -= HandleCameraModeChanged;
+            explorationController.OnPlayerSeatedChanged -= HandleSeatedChanged;
         }
 
         public void BuildAllUiIfNeeded()
@@ -180,6 +195,10 @@ namespace VakaOdasi.UI
             characterSelectionPanel.OnCloseRequested += () => PopTopModal();
 
             documentInspectorPanel = gameObject.AddComponent<DocumentInspectorPanel>();
+            documentInspectorPanel.BindServices(
+                compositionRoot.Services.AnnotationStore,
+                compositionRoot.Services.EvidenceService,
+                compositionRoot.Services.SettingsStore);
             documentInspectorPanel.BuildUi(safeAreaRoot);
             documentInspectorPanel.OnReleaseRequested += () => explorationController?.ReleaseHeldDocument();
 
@@ -554,10 +573,34 @@ namespace VakaOdasi.UI
             RectTransform intRt = hudInteractButton.GetComponent<RectTransform>();
             intRt.anchorMin = new Vector2(1f, 0f);
             intRt.anchorMax = new Vector2(1f, 0f);
-            intRt.sizeDelta = new Vector2(330f, 82f);
-            intRt.anchoredPosition = new Vector2(-196f, 76f);
+            intRt.sizeDelta = new Vector2(340f, 82f);
+            intRt.anchoredPosition = new Vector2(-200f, 76f);
             hudInteractLabel = hudInteractButton.GetComponentInChildren<UiLabel>();
             hudInteractButton.gameObject.SetActive(false);
+
+            // Sandalyeden ayağa kalkma düğmesi
+            hudStandUpButton = UiFactory.CreateButton(rt, "StandUpBtn", "Ayağa Kalk (Boşluk / Yürü)", ColorPalette.PalePetrol, ColorPalette.OffWhite, () => explorationController?.StandUpFromChair(), 68f, 19f);
+            RectTransform standRt = hudStandUpButton.GetComponent<RectTransform>();
+            standRt.anchorMin = new Vector2(0.5f, 0f);
+            standRt.anchorMax = new Vector2(0.5f, 0f);
+            standRt.sizeDelta = new Vector2(300f, 68f);
+            standRt.anchoredPosition = new Vector2(0f, 66f);
+            hudStandUpButton.gameObject.SetActive(false);
+
+            // Sağ üst yardımcı kontroller: Fare Bakışı Kilitle (WebGL/Masaüstü) ve 3. Şahıs Dış Görünüm Doğrulama
+            hudMouseLockButton = UiFactory.CreateButton(rt, "MouseLookLockBtn", "Fare Bakışı (L)", ColorPalette.CharcoalPanel, ColorPalette.OffWhite, ToggleMouseLookLock, 60f, 17f);
+            RectTransform mlRt = hudMouseLockButton.GetComponent<RectTransform>();
+            mlRt.anchorMin = new Vector2(1f, 1f);
+            mlRt.anchorMax = new Vector2(1f, 1f);
+            mlRt.sizeDelta = new Vector2(180f, 60f);
+            mlRt.anchoredPosition = new Vector2(-324f, -50f);
+
+            hudThirdPersonButton = UiFactory.CreateButton(rt, "ThirdPersonVerifyBtn", "Dış Görünüm (V)", ColorPalette.CharcoalPanel, ColorPalette.Brass, ToggleThirdPersonView, 60f, 17f);
+            RectTransform tpRt = hudThirdPersonButton.GetComponent<RectTransform>();
+            tpRt.anchorMin = new Vector2(1f, 1f);
+            tpRt.anchorMax = new Vector2(1f, 1f);
+            tpRt.sizeDelta = new Vector2(185f, 60f);
+            tpRt.anchoredPosition = new Vector2(-516f, -50f);
 
             RectTransform skipBar = UiFactory.CreatePanel(rt, "SkipTransitionBar", Color.clear, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(-160f, 32f), new Vector2(160f, 108f));
             UiFactory.CreateButton(skipBar, "SkipBtn", "Geçişi Atla", ColorPalette.CharcoalPanel, ColorPalette.OffWhite, () => explorationController?.SkipIntroTransition(), 72f, 22f);
@@ -673,7 +716,29 @@ namespace VakaOdasi.UI
                     explorationController.OfficeTv.SetPower(true);
                     HandleTvOpened(explorationController.OfficeTv);
                 }
-            }, 68f, 20f);
+            }, 64f, 19f);
+
+            UiFactory.CreateButton(body, "DevCycleTestActorChar", "Aşama 2: Test Dedektifi Karakterini Değiştir (12 Karakter)", ColorPalette.PalePetrol, ColorPalette.OffWhite, () =>
+            {
+                explorationController?.RemoteTestActor?.NextCharacter();
+            }, 64f, 19f);
+
+            UiFactory.CreateButton(body, "DevCycleTestActorPose", "Aşama 2: Test Dedektifi Animasyonunu Değiştir (Yürü/Al/Tut/Oku/Bırak)", ColorPalette.PalePetrol, ColorPalette.OffWhite, () =>
+            {
+                explorationController?.RemoteTestActor?.CycleDemoPose();
+            }, 64f, 19f);
+
+            UiFactory.CreateButton(body, "DevNewSessionNotes", "Aşama 2: Yeni Oda Oturumu Başlat (Notlar Taşınmaz Testi)", ColorPalette.CharcoalElevated, ColorPalette.Brass, () =>
+            {
+                compositionRoot?.Services?.AnnotationStore?.StartNewSession($"session_{Guid.NewGuid():N}");
+                PopTopModal();
+            }, 64f, 19f);
+
+            UiFactory.CreateButton(body, "DevStaleEpochTest", "Aşama 2: TEST BELGESİ A Sahiplik Dönemini İlerlet (Eski Sahiplik Reddi Testi)", ColorPalette.WarningBurgundy, ColorPalette.OffWhite, () =>
+            {
+                compositionRoot?.Services?.EvidenceService?.AdvanceOwnershipEpoch("test_doc_a");
+                PopTopModal();
+            }, 64f, 18f);
 
             devPreviewPanel.SetActive(false);
         }
@@ -779,8 +844,16 @@ namespace VakaOdasi.UI
 
         private void HandleBackAction()
         {
+            if (explorationController != null && explorationController.PlayerMotor != null && explorationController.PlayerMotor.IsDesktopCursorLocked)
+            {
+                explorationController.PlayerMotor.SetDesktopCursorLock(false);
+                RefreshMouseLockLabel();
+                return;
+            }
+
             if (documentInspectorPanel != null && documentInspectorPanel.IsOpen)
             {
+                documentInspectorPanel.FlushCurrentAnnotationsBeforeRelease();
                 explorationController?.ReleaseHeldDocument();
                 return;
             }
@@ -1114,6 +1187,44 @@ namespace VakaOdasi.UI
             {
                 skipTransitionBar.SetActive(mode == CameraViewMode.TransitionToFirstPerson);
             }
+            if (hudThirdPersonButton != null)
+            {
+                UiLabel lbl = hudThirdPersonButton.GetComponentInChildren<UiLabel>();
+                if (lbl != null)
+                {
+                    lbl.text = mode == CameraViewMode.ThirdPersonSelfVerify ? "1. Şahıs (V)" : "Dış Görünüm (V)";
+                }
+            }
+        }
+
+        private void HandleSeatedChanged(bool seated)
+        {
+            if (hudStandUpButton != null)
+            {
+                hudStandUpButton.gameObject.SetActive(seated);
+            }
+        }
+
+        private void ToggleMouseLookLock()
+        {
+            if (explorationController == null || explorationController.PlayerMotor == null) return;
+            explorationController.PlayerMotor.ToggleDesktopCursorLock();
+            RefreshMouseLockLabel();
+        }
+
+        private void RefreshMouseLockLabel()
+        {
+            if (hudMouseLockButton == null || explorationController == null || explorationController.PlayerMotor == null) return;
+            UiLabel lbl = hudMouseLockButton.GetComponentInChildren<UiLabel>();
+            if (lbl != null)
+            {
+                lbl.text = explorationController.PlayerMotor.IsDesktopCursorLocked ? "İmleç Aç (Esc)" : "Fare Bakışı (L)";
+            }
+        }
+
+        private void ToggleThirdPersonView()
+        {
+            explorationController?.ToggleThirdPersonSelfVerification();
         }
     }
 }

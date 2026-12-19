@@ -37,7 +37,7 @@ namespace VakaOdasi.Editor
         /// </summary>
         public static void PrepareCloudBuild()
         {
-            Debug.Log("[Vaka Odasi] Unity Build Automation Pre-Export başlatıldı...");
+            Debug.Log("[Vaka Odasi] Unity Build Automation Pre-Export (Stage 1 + Stage 2) başlatıldı...");
             try
             {
                 RunStage1Setup();
@@ -50,25 +50,15 @@ namespace VakaOdasi.Editor
             }
         }
 
-        [MenuItem("Vaka Odasi/Setup/Run Stage 1 Setup", priority = 1)]
+        [MenuItem("Vaka Odasi/Setup/Run Stage 1 & 2 Setup", priority = 1)]
         public static void RunStage1Setup()
         {
-            Debug.Log("[Vaka Odasi] Step 1/8: EnsureFolders");
             EnsureFolders();
-
-            Debug.Log("[Vaka Odasi] Step 2/8: EnsureUrpPipelineAsset");
             EnsureUrpPipelineAsset();
-
-            Debug.Log("[Vaka Odasi] Step 3/8: EnsureFallbackTmpFontAsset");
             EnsureFallbackTmpFontAsset();
-
-            Debug.Log("[Vaka Odasi] Step 4/8: EnsureBothInputHandlersEnabled");
             EnsureBothInputHandlersEnabled();
-
-            Debug.Log("[Vaka Odasi] Step 5/8: ConfigurePortraitsAsSprites");
             ConfigurePortraitsAsSprites();
 
-            Debug.Log("[Vaka Odasi] Step 6/8: Brand & CharacterCatalog");
             ProjectBrandConfig brand = LoadOrCreateAsset<ProjectBrandConfig>($"{DataFolder}/BrandConfig.asset");
             CharacterCatalog catalog = LoadOrCreateAsset<CharacterCatalog>($"{DataFolder}/CharacterCatalog.asset");
             if (catalog.Characters == null || catalog.Characters.Count != 12)
@@ -78,14 +68,12 @@ namespace VakaOdasi.Editor
             BindPortraitSpritesToCatalog(catalog);
             EditorUtility.SetDirty(catalog);
 
-            Debug.Log("[Vaka Odasi] Step 7/8: ApplyAndroidAndPlayerSettings");
             ApplyAndroidAndPlayerSettings(brand);
             AssetDatabase.SaveAssets();
 
             string bootstrapScenePath = $"{ScenesFolder}/Bootstrap.unity";
             string roomScenePath = $"{ScenesFolder}/InvestigationRoom.unity";
 
-            Debug.Log("[Vaka Odasi] Step 8/8: BuildScenes & ConfigureBuildScenes");
             BuildBootstrapScene(bootstrapScenePath);
             BuildInvestigationRoomScene(roomScenePath, brand, catalog);
             ConfigureBuildScenes(bootstrapScenePath, roomScenePath);
@@ -97,7 +85,7 @@ namespace VakaOdasi.Editor
             {
                 EditorSceneManager.OpenScene(roomScenePath, OpenSceneMode.Single);
             }
-            Debug.Log("[Vaka Odasi] Aşama 1 kurulumu tamamlandı. Sahne: " + roomScenePath);
+            Debug.Log("[Vaka Odasi] Aşama 1 & 2 kurulumu tamamlandı. Sahne: " + roomScenePath);
         }
 
         [MenuItem("Vaka Odasi/Setup/Refresh Fonts & TMP Assets", priority = 2)]
@@ -112,7 +100,7 @@ namespace VakaOdasi.Editor
             string[] fontGuids = AssetDatabase.FindAssets("t:Font", new[] { FontsFolder });
             if (fontGuids.Length == 0)
             {
-                Debug.LogWarning($"[Vaka Odasi] {FontsFolder} içinde TTF/OTF font bulunamadı. THIRD_PARTY_NOTICES.md dosyasındaki SIL OFL fontları (Newsreader, Inter, JetBrains Mono) ekleyin.");
+                Debug.LogWarning($"[Vaka Odasi] {FontsFolder} içinde TTF/OTF font bulunamadı.");
                 return;
             }
 
@@ -123,14 +111,12 @@ namespace VakaOdasi.Editor
                 if (sourceFont == null) continue;
 
                 string outAssetPath = Path.ChangeExtension(path, ".asset");
-                TMP_FontAsset existing = AssetDatabase.LoadAssetAtPath<TMP_FontAsset>(outAssetPath);
-                if (existing != null) continue;
+                if (AssetDatabase.LoadAssetAtPath<TMP_FontAsset>(outAssetPath) != null) continue;
 
                 TMP_FontAsset created = TMP_FontAsset.CreateFontAsset(sourceFont);
                 if (created != null)
                 {
                     AssetDatabase.CreateAsset(created, outAssetPath);
-                    Debug.Log($"[Vaka Odasi] TMP Font Asset oluşturuldu: {outAssetPath}");
                 }
             }
 
@@ -143,7 +129,7 @@ namespace VakaOdasi.Editor
         {
             string buildDir = "Builds/Android";
             Directory.CreateDirectory(buildDir);
-            string apkPath = Path.Combine(buildDir, "VakaOdasi_Stage1_Dev.apk");
+            string apkPath = Path.Combine(buildDir, "VakaOdasi_Stage2_Dev.apk");
 
             var scenes = new List<string>();
             foreach (EditorBuildSettingsScene s in EditorBuildSettings.scenes)
@@ -153,7 +139,7 @@ namespace VakaOdasi.Editor
 
             if (scenes.Count == 0)
             {
-                Debug.LogError("[Vaka Odasi] Build Settings sahne listesi boş. Önce 'Run Stage 1 Setup' çalıştırın.");
+                Debug.LogError("[Vaka Odasi] Build Settings sahne listesi boş. Önce Setup çalıştırın.");
                 return;
             }
 
@@ -204,10 +190,7 @@ namespace VakaOdasi.Editor
         {
             try
             {
-                if (GraphicsSettings.defaultRenderPipeline != null)
-                {
-                    return;
-                }
+                if (GraphicsSettings.defaultRenderPipeline != null) return;
 
                 string urpPath = $"{DataFolder}/VakaOdasi_URP.asset";
                 string rendererPath = $"{DataFolder}/VakaOdasi_URP_Renderer.asset";
@@ -232,7 +215,7 @@ namespace VakaOdasi.Editor
             }
             catch (System.Exception ex)
             {
-                Debug.LogWarning($"[Vaka Odasi] URP asset otomatik kurulumunda uyarı: {ex.Message}");
+                Debug.LogWarning($"[Vaka Odasi] URP asset uyarısı: {ex.Message}");
             }
         }
 
@@ -240,12 +223,10 @@ namespace VakaOdasi.Editor
         {
             try
             {
-                // Her durumda yerleşik uGUI ve URP shader'larını Always Included Shaders listesine ekle
                 AddShaderToAlwaysIncluded(Shader.Find("UI/Default"));
                 AddShaderToAlwaysIncluded(Shader.Find("Sprites/Default"));
                 AddShaderToAlwaysIncluded(Shader.Find("Universal Render Pipeline/Lit"));
 
-                // Unity 6'da yerleşik TMP Essential Resources paketini headless modda açmayı dene
                 var importerType = typeof(TMP_Settings).Assembly.GetType("TMPro.TMP_PackageResourceImporter");
                 if (importerType != null)
                 {
@@ -259,18 +240,14 @@ namespace VakaOdasi.Editor
                     }
                 }
 
-                // Eğer TMP shader'ları projede gerçekten açıldıysa Always Included Shaders'a ekle;
-                // açılmadıysa yarım/bozuk TMP Settings.asset oluşturma (UiFactory otomatik olarak yerleşik uGUI LegacyRuntime.ttf kullanır).
                 Shader mobileSdfShader = FindTmpShader("TMP_SDF-Mobile", "TextMeshPro/Mobile/Distance Field");
                 Shader fullSdfShader = FindTmpShader("TMP_SDF", "TextMeshPro/Distance Field");
                 AddShaderToAlwaysIncluded(mobileSdfShader);
                 AddShaderToAlwaysIncluded(fullSdfShader);
-
-                Debug.Log($"[Vaka Odasi] UI metin hazırlığı tamamlandı. TMP Shader={(mobileSdfShader != null ? mobileSdfShader.name : "Yok -> Yerleşik uGUI Text aktif")}");
             }
             catch (System.Exception ex)
             {
-                Debug.LogWarning($"[Vaka Odasi] TMP hazırlık uyarısı (yerleşik uGUI Text kullanılacak): {ex.Message}");
+                Debug.LogWarning($"[Vaka Odasi] TMP hazırlık uyarısı: {ex.Message}");
             }
         }
 
@@ -304,10 +281,7 @@ namespace VakaOdasi.Editor
 
             for (int i = 0; i < list.arraySize; i++)
             {
-                if (list.GetArrayElementAtIndex(i).objectReferenceValue == shader)
-                {
-                    return;
-                }
+                if (list.GetArrayElementAtIndex(i).objectReferenceValue == shader) return;
             }
 
             int idx = list.arraySize;
@@ -321,22 +295,19 @@ namespace VakaOdasi.Editor
             try
             {
                 Object[] assets = AssetDatabase.LoadAllAssetsAtPath("ProjectSettings/ProjectSettings.asset");
-                if (assets == null || assets.Length == 0 || assets[0] == null)
-                {
-                    return;
-                }
+                if (assets == null || assets.Length == 0 || assets[0] == null) return;
 
                 SerializedObject playerSettingsSo = new SerializedObject(assets[0]);
                 SerializedProperty prop = playerSettingsSo.FindProperty("activeInputHandler");
                 if (prop != null && prop.intValue != 2)
                 {
-                    prop.intValue = 2; // Both (Input Manager + Input System Package)
+                    prop.intValue = 2;
                     playerSettingsSo.ApplyModifiedPropertiesWithoutUndo();
                 }
             }
             catch (System.Exception ex)
             {
-                Debug.LogWarning($"[Vaka Odasi] activeInputHandler ayarlanamadı: {ex.Message}");
+                Debug.LogWarning($"[Vaka Odasi] activeInputHandler uyarısı: {ex.Message}");
             }
         }
 
@@ -351,25 +322,10 @@ namespace VakaOdasi.Editor
                 if (importer == null) continue;
 
                 bool changed = false;
-                if (importer.textureType != TextureImporterType.Sprite)
-                {
-                    importer.textureType = TextureImporterType.Sprite;
-                    changed = true;
-                }
-                if (importer.spriteImportMode != SpriteImportMode.Single)
-                {
-                    importer.spriteImportMode = SpriteImportMode.Single;
-                    changed = true;
-                }
-                if (importer.maxTextureSize != 512)
-                {
-                    importer.maxTextureSize = 512;
-                    changed = true;
-                }
-                if (changed)
-                {
-                    importer.SaveAndReimport();
-                }
+                if (importer.textureType != TextureImporterType.Sprite) { importer.textureType = TextureImporterType.Sprite; changed = true; }
+                if (importer.spriteImportMode != SpriteImportMode.Single) { importer.spriteImportMode = SpriteImportMode.Single; changed = true; }
+                if (importer.maxTextureSize != 512) { importer.maxTextureSize = 512; changed = true; }
+                if (changed) importer.SaveAndReimport();
             }
         }
 
@@ -379,12 +335,8 @@ namespace VakaOdasi.Editor
             for (int i = 0; i < catalog.Characters.Count; i++)
             {
                 DetectiveCharacterDefinition def = catalog.Characters[i];
-                string spritePath = $"{PortraitsFolder}/{def.PortraitResourceName}.png";
-                Sprite sprite = AssetDatabase.LoadAssetAtPath<Sprite>(spritePath);
-                if (sprite != null)
-                {
-                    def.AssignPortrait(sprite);
-                }
+                Sprite sprite = AssetDatabase.LoadAssetAtPath<Sprite>($"{PortraitsFolder}/{def.PortraitResourceName}.png");
+                if (sprite != null) def.AssignPortrait(sprite);
             }
         }
 
@@ -394,14 +346,12 @@ namespace VakaOdasi.Editor
             PlayerSettings.companyName = "VakaOdasiStudio";
             PlayerSettings.SetApplicationIdentifier(UnityEditor.Build.NamedBuildTarget.Android, brand.AndroidPackageId);
 
-            // Yatay iki yön (Landscape Left & Landscape Right)
             PlayerSettings.defaultInterfaceOrientation = UIOrientation.AutoRotation;
             PlayerSettings.allowedAutorotateToPortrait = false;
             PlayerSettings.allowedAutorotateToPortraitUpsideDown = false;
             PlayerSettings.allowedAutorotateToLandscapeLeft = true;
             PlayerSettings.allowedAutorotateToLandscapeRight = true;
 
-            // Android ARM64 + IL2CPP
             PlayerSettings.SetScriptingBackend(UnityEditor.Build.NamedBuildTarget.Android, ScriptingImplementation.IL2CPP);
             PlayerSettings.Android.targetArchitectures = AndroidArchitecture.ARM64;
             PlayerSettings.Android.minSdkVersion = AndroidSdkVersions.AndroidApiLevel26;
@@ -424,148 +374,253 @@ namespace VakaOdasi.Editor
 
         private static void BuildInvestigationRoomScene(string scenePath, ProjectBrandConfig brand, CharacterCatalog catalog)
         {
-            // İdempotent: Var olan sahne açılır, yalnızca __Stage1GeneratedRoot yenilenir; kullanıcının elle eklediği nesnelere dokunulmaz.
             Scene scene = File.Exists(scenePath)
                 ? EditorSceneManager.OpenScene(scenePath, OpenSceneMode.Single)
                 : EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
 
             GameObject existing = GameObject.Find(GeneratedRootName);
-            if (existing != null)
-            {
-                Object.DestroyImmediate(existing);
-            }
+            if (existing != null) Object.DestroyImmediate(existing);
 
             GameObject root = new GameObject(GeneratedRootName);
 
-            // Ortam aydınlatması: karanlık gece vardiyası bürosu
-            RenderSettings.ambientMode = AmbientMode.Flat;
-            RenderSettings.ambientLight = new Color(0.09f, 0.12f, 0.14f, 1f);
+            // Daha aydınlık ama gece vardiyası karakterini koruyan üç yönlü (Trilight) ortam ışığı
+            RenderSettings.ambientMode = AmbientMode.Trilight;
+            RenderSettings.ambientSkyColor = ColorPalette.Hex("#50666E");
+            RenderSettings.ambientEquatorColor = ColorPalette.Hex("#40494E");
+            RenderSettings.ambientGroundColor = ColorPalette.Hex("#362A22");
             RenderSettings.fog = false;
 
-            // Materyaller
-            Material matWoodDark = LoadOrCreateMaterial("Mat_DarkWood", ColorPalette.Hex("#36261D"), 0.25f);
-            Material matFloorWood = LoadOrCreateMaterial("Mat_FloorWood", ColorPalette.Hex("#251B16"), 0.20f);
-            Material matWallPlaster = LoadOrCreateMaterial("Mat_WallPlaster", ColorPalette.Hex("#23292C"), 0.10f);
-            Material matCeiling = LoadOrCreateMaterial("Mat_Ceiling", ColorPalette.Hex("#1A1F21"), 0.08f);
-            Material matMetalMatte = LoadOrCreateMaterial("Mat_MatteMetal", ColorPalette.Hex("#2E3437"), 0.35f, 0.55f);
-            Material matBrass = LoadOrCreateMaterial("Mat_Brass", ColorPalette.Brass, 0.65f, 0.75f);
-            Material matCork = LoadOrCreateMaterial("Mat_Corkboard", ColorPalette.Hex("#7A593E"), 0.08f);
-            Material matPaper = LoadOrCreateMaterial("Mat_PaperBase", ColorPalette.OffWhite, 0.08f);
-            Material matTvBody = LoadOrCreateMaterial("Mat_TvBody", ColorPalette.Charcoal, 0.28f, 0.25f);
-            Material matTvScreen = LoadOrCreateMaterial("Mat_TvScreen", ColorPalette.Hex("#101416"), 0.55f);
-            Material matWindowGlow = LoadOrCreateMaterial("Mat_WindowCityLight", ColorPalette.PalePetrol, 0.1f, 0f, ColorPalette.PalePetrol * 0.65f);
+            // Kalıcı Prosedürel PBR Dokular
+            Texture2D texParquet = SaveOrLoadGeneratedTexture("Tex_ParquetFloor", () => ProceduralRoomTextures.CreateParquetFloorTexture(512, 512));
+            Texture2D texDarkWood = SaveOrLoadGeneratedTexture("Tex_WalnutWood", () => ProceduralRoomTextures.CreateWoodGrainTexture(ColorPalette.Hex("#543B2B"), ColorPalette.Hex("#322117"), 256, 256));
+            Texture2D texWallPlaster = SaveOrLoadGeneratedTexture("Tex_WallPlaster", () => ProceduralRoomTextures.CreatePlasterWallTexture(ColorPalette.Hex("#384247"), 256));
+            Texture2D texCork = SaveOrLoadGeneratedTexture("Tex_Corkboard", () => ProceduralRoomTextures.CreateCorkTexture(256));
+            Texture2D texLeather = SaveOrLoadGeneratedTexture("Tex_ChairLeather", () => ProceduralRoomTextures.CreateLeatherTexture(ColorPalette.Hex("#2B2320"), 256));
 
-            // 1. Mimari Kabuk (8m x 6m x 2.9m)
+            // Materyaller
+            Material matFloorWood = LoadOrCreateMaterial("Mat_FloorWood_v2", Color.white, 0.34f, 0f, default, texParquet, new Vector2(4f, 3f));
+            Material matWoodDark = LoadOrCreateMaterial("Mat_DarkWood_v2", Color.white, 0.36f, 0f, default, texDarkWood, new Vector2(2f, 2f));
+            Material matWallPlaster = LoadOrCreateMaterial("Mat_WallPlaster_v2", Color.white, 0.14f, 0f, default, texWallPlaster, new Vector2(3f, 2f));
+            Material matBaseboard = LoadOrCreateMaterial("Mat_Baseboard", ColorPalette.Hex("#2A1D16"), 0.30f);
+            Material matCeiling = LoadOrCreateMaterial("Mat_Ceiling_v2", ColorPalette.Hex("#2B3236"), 0.10f);
+            Material matMetalMatte = LoadOrCreateMaterial("Mat_MatteMetal_v2", ColorPalette.Hex("#3D4549"), 0.42f, 0.62f);
+            Material matBrass = LoadOrCreateMaterial("Mat_Brass_v2", ColorPalette.Brass, 0.70f, 0.80f);
+            Material matLampGreen = LoadOrCreateMaterial("Mat_BankerShade", ColorPalette.Hex("#25523B"), 0.58f, 0f, ColorPalette.Hex("#1A3E2C") * 0.45f);
+            Material matBulbGlow = LoadOrCreateMaterial("Mat_CeilingDiffuser", ColorPalette.Hex("#F5E8D3"), 0.4f, 0f, ColorPalette.Hex("#E8D2B0") * 0.85f);
+            Material matCork = LoadOrCreateMaterial("Mat_Corkboard_v2", Color.white, 0.10f, 0f, default, texCork, new Vector2(2f, 1.5f));
+            Material matLeather = LoadOrCreateMaterial("Mat_ChairLeather_v2", Color.white, 0.42f, 0f, default, texLeather, new Vector2(2f, 2f));
+            Material matPaper = LoadOrCreateMaterial("Mat_PaperBase_v2", ColorPalette.OffWhite, 0.10f);
+            Material matFolder = LoadOrCreateMaterial("Mat_ManilaFolder", ColorPalette.Hex("#C5A97C"), 0.14f);
+            Material matBurgundyFolder = LoadOrCreateMaterial("Mat_BinderBurgundy", ColorPalette.Hex("#6B2E2B"), 0.25f);
+            Material matTvBody = LoadOrCreateMaterial("Mat_TvBody_v2", ColorPalette.Hex("#1D2225"), 0.34f, 0.28f);
+            Material matTvScreen = LoadOrCreateMaterial("Mat_TvScreen_v2", ColorPalette.Hex("#101416"), 0.60f);
+            Material matWindowGlow = LoadOrCreateMaterial("Mat_WindowCityLight_v2", ColorPalette.Hex("#4E7F82"), 0.2f, 0f, ColorPalette.Hex("#589194") * 0.75f);
+            Material matFrostedGlass = LoadOrCreateMaterial("Mat_FrostedGlass", ColorPalette.Hex("#63757A"), 0.65f, 0f, ColorPalette.Hex("#3E4D52") * 0.25f);
+
+            // 1. MİMARİ KABUK VE DETAYLAR (8m x 6m x 2.95m)
             GameObject arch = new GameObject("Architecture");
             arch.transform.SetParent(root.transform, false);
             CreateStaticBox(arch.transform, "Floor", new Vector3(0f, -0.05f, 0f), new Vector3(8.2f, 0.1f, 6.2f), matFloorWood);
             CreateStaticBox(arch.transform, "Ceiling", new Vector3(0f, 2.95f, 0f), new Vector3(8.2f, 0.1f, 6.2f), matCeiling);
-            CreateStaticBox(arch.transform, "Wall_North_Window", new Vector3(0f, 1.45f, 3.05f), new Vector3(8.2f, 2.9f, 0.12f), matWallPlaster);
-            CreateStaticBox(arch.transform, "Wall_South_Entry", new Vector3(0f, 1.45f, -3.05f), new Vector3(8.2f, 2.9f, 0.12f), matWallPlaster);
-            CreateStaticBox(arch.transform, "Wall_West_Corkboard", new Vector3(-4.05f, 1.45f, 0f), new Vector3(0.12f, 2.9f, 6.2f), matWallPlaster);
-            CreateStaticBox(arch.transform, "Wall_East_Media", new Vector3(4.05f, 1.45f, 0f), new Vector3(0.12f, 2.9f, 6.2f), matWallPlaster);
+            CreateStaticBox(arch.transform, "Wall_North_Window", new Vector3(0f, 1.45f, 3.05f), new Vector3(8.2f, 2.95f, 0.12f), matWallPlaster);
+            CreateStaticBox(arch.transform, "Wall_South_Entry", new Vector3(0f, 1.45f, -3.05f), new Vector3(8.2f, 2.95f, 0.12f), matWallPlaster);
+            CreateStaticBox(arch.transform, "Wall_West_Corkboard", new Vector3(-4.05f, 1.45f, 0f), new Vector3(0.12f, 2.95f, 6.2f), matWallPlaster);
+            CreateStaticBox(arch.transform, "Wall_East_Media", new Vector3(4.05f, 1.45f, 0f), new Vector3(0.12f, 2.95f, 6.2f), matWallPlaster);
 
-            // Giriş kapısı (güney duvarı)
-            CreateStaticBox(arch.transform, "EntryDoor", new Vector3(0f, 1.05f, -2.96f), new Vector3(1.05f, 2.1f, 0.08f), matWoodDark);
+            // Ahşap süpürgelikler ve tavan kirişleri
+            CreateStaticBox(arch.transform, "Baseboard_N", new Vector3(0f, 0.07f, 2.98f), new Vector3(8.0f, 0.14f, 0.03f), matBaseboard, false);
+            CreateStaticBox(arch.transform, "Baseboard_S", new Vector3(0f, 0.07f, -2.98f), new Vector3(8.0f, 0.14f, 0.03f), matBaseboard, false);
+            CreateStaticBox(arch.transform, "Baseboard_W", new Vector3(-3.98f, 0.07f, 0f), new Vector3(0.03f, 0.14f, 6.0f), matBaseboard, false);
+            CreateStaticBox(arch.transform, "Baseboard_E", new Vector3(3.98f, 0.07f, 0f), new Vector3(0.03f, 0.14f, 6.0f), matBaseboard, false);
+            CreateStaticBox(arch.transform, "CeilingBeam_1", new Vector3(-1.8f, 2.86f, 0f), new Vector3(0.18f, 0.12f, 6.0f), matBaseboard, false);
+            CreateStaticBox(arch.transform, "CeilingBeam_2", new Vector3(1.8f, 2.86f, 0f), new Vector3(0.18f, 0.12f, 6.0f), matBaseboard, false);
 
-            // Karşıda jaluzili pencere ve soğuk şehir ışığı
-            GameObject windowGroup = new GameObject("BlindedWindow");
+            // Detaylı Giriş Kapısı (kasa, buzlu cam üst panel, pirinç kol)
+            GameObject doorGroup = new GameObject("EntryDoorAssembly");
+            doorGroup.transform.SetParent(arch.transform, false);
+            doorGroup.transform.localPosition = new Vector3(0f, 0f, -2.96f);
+            CreateStaticBox(doorGroup.transform, "DoorFrameTop", new Vector3(0f, 2.18f, 0f), new Vector3(1.22f, 0.08f, 0.10f), matBaseboard, false);
+            CreateStaticBox(doorGroup.transform, "DoorFrameL", new Vector3(-0.57f, 1.08f, 0f), new Vector3(0.08f, 2.16f, 0.10f), matBaseboard, false);
+            CreateStaticBox(doorGroup.transform, "DoorFrameR", new Vector3(0.57f, 1.08f, 0f), new Vector3(0.08f, 2.16f, 0.10f), matBaseboard, false);
+            CreateStaticBox(doorGroup.transform, "DoorLeafLower", new Vector3(0f, 0.62f, 0f), new Vector3(1.06f, 1.24f, 0.06f), matWoodDark, false);
+            CreateStaticBox(doorGroup.transform, "DoorFrostedWindow", new Vector3(0f, 1.62f, 0f), new Vector3(0.82f, 0.72f, 0.04f), matFrostedGlass, false);
+            CreateStaticBox(doorGroup.transform, "DoorBrassHandle", new Vector3(0.40f, 1.02f, 0.055f), new Vector3(0.11f, 0.025f, 0.05f), matBrass, false);
+
+            // Karşıda Jaluzili Pencere + Pervaz + Radyatör Peteği
+            GameObject windowGroup = new GameObject("BlindedWindowAssembly");
             windowGroup.transform.SetParent(arch.transform, false);
             windowGroup.transform.localPosition = new Vector3(0f, 1.55f, 2.95f);
-            CreateStaticBox(windowGroup.transform, "WindowGlass", Vector3.zero, new Vector3(2.8f, 1.65f, 0.04f), matWindowGlow, false);
-            for (int i = 0; i < 11; i++)
+            CreateStaticBox(windowGroup.transform, "WindowSill", new Vector3(0f, -0.88f, -0.06f), new Vector3(3.10f, 0.06f, 0.18f), matBaseboard, false);
+            CreateStaticBox(windowGroup.transform, "WindowFrameTop", new Vector3(0f, 0.88f, -0.03f), new Vector3(3.05f, 0.08f, 0.10f), matBaseboard, false);
+            CreateStaticBox(windowGroup.transform, "WindowGlass", Vector3.zero, new Vector3(2.86f, 1.68f, 0.04f), matWindowGlow, false);
+            for (int i = 0; i < 12; i++)
             {
-                float y = -0.72f + i * 0.145f;
-                GameObject slat = CreateStaticBox(windowGroup.transform, $"BlindSlat_{i}", new Vector3(0f, y, -0.05f), new Vector3(2.85f, 0.03f, 0.07f), matMetalMatte, false);
-                slat.transform.localRotation = Quaternion.Euler(24f, 0f, 0f);
+                float y = -0.76f + i * 0.138f;
+                GameObject slat = CreateStaticBox(windowGroup.transform, $"BlindSlat_{i}", new Vector3(0f, y, -0.05f), new Vector3(2.90f, 0.028f, 0.07f), matMetalMatte, false);
+                slat.transform.localRotation = Quaternion.Euler(22f, 0f, 0f);
+            }
+            // Pencere altı döküm radyatör
+            for (int r = 0; r < 9; r++)
+            {
+                CreateStaticBox(arch.transform, $"RadiatorFin_{r}", new Vector3(-0.72f + r * 0.18f, 0.34f, 2.86f), new Vector3(0.08f, 0.52f, 0.14f), matMetalMatte, false);
             }
 
-            // Soğuk şehir pencere ışığı
-            CreateLight(arch.transform, "WindowCityLight", LightType.Spot, new Vector3(0f, 2.15f, 2.7f), new Vector3(28f, 180f, 0f), ColorPalette.Hex("#6BA6A8"), 5.5f, 9f, 72f);
+            // 2. DENGELİ VE DAHA AYDINLIK GECE BÜROSU AYDINLATMASI
+            // Tavanda 2 adet sıcak-nötr sarkıt armatür (odanın genel görünürlüğünü sağlar)
+            BuildCeilingFixture(arch.transform, "CeilingLamp_West", new Vector3(-1.85f, 2.78f, 0.15f), matMetalMatte, matBulbGlow, ColorPalette.Hex("#F3E2C7"), 2.75f, 9.5f);
+            BuildCeilingFixture(arch.transform, "CeilingLamp_East", new Vector3(1.85f, 2.78f, 0.15f), matMetalMatte, matBulbGlow, ColorPalette.Hex("#F3E2C7"), 2.75f, 9.5f);
+            // Pencereden gelen soğuk şehir ışığı
+            CreateLight(arch.transform, "WindowCityLight", LightType.Spot, new Vector3(0f, 2.15f, 2.75f), new Vector3(26f, 180f, 0f), ColorPalette.Hex("#7ABAC0"), 6.0f, 10.5f, 82f);
 
-            // 2. Merkezde İki Taraftan Erişilebilen Büyük Çalışma Masası (6 kişi dolaşım yolları korunur)
+            // 3. MERKEZ SORUŞTURMA MASASI + AKSESUARLAR
             GameObject desk = new GameObject("CentralInvestigationDesk");
             desk.transform.SetParent(root.transform, false);
             desk.transform.localPosition = new Vector3(0f, 0f, 0.25f);
-            CreateStaticBox(desk.transform, "DeskTop", new Vector3(0f, 0.76f, 0f), new Vector3(2.5f, 0.08f, 1.25f), matWoodDark);
-            CreateStaticBox(desk.transform, "Leg_FL", new Vector3(-1.12f, 0.36f, -0.52f), new Vector3(0.09f, 0.72f, 0.09f), matMetalMatte);
-            CreateStaticBox(desk.transform, "Leg_FR", new Vector3(1.12f, 0.36f, -0.52f), new Vector3(0.09f, 0.72f, 0.09f), matMetalMatte);
-            CreateStaticBox(desk.transform, "Leg_BL", new Vector3(-1.12f, 0.36f, 0.52f), new Vector3(0.09f, 0.72f, 0.09f), matMetalMatte);
-            CreateStaticBox(desk.transform, "Leg_BR", new Vector3(1.12f, 0.36f, 0.52f), new Vector3(0.09f, 0.72f, 0.09f), matMetalMatte);
+            CreateStaticBox(desk.transform, "DeskTop", new Vector3(0f, 0.76f, 0f), new Vector3(2.65f, 0.065f, 1.32f), matWoodDark);
+            CreateStaticBox(desk.transform, "DeskApron", new Vector3(0f, 0.70f, 0f), new Vector3(2.42f, 0.07f, 1.12f), matBaseboard, false);
+            CreateStaticBox(desk.transform, "Leg_FL", new Vector3(-1.20f, 0.36f, -0.56f), new Vector3(0.095f, 0.72f, 0.095f), matBaseboard);
+            CreateStaticBox(desk.transform, "Leg_FR", new Vector3(1.20f, 0.36f, -0.56f), new Vector3(0.095f, 0.72f, 0.095f), matBaseboard);
+            CreateStaticBox(desk.transform, "Leg_BL", new Vector3(-1.20f, 0.36f, 0.56f), new Vector3(0.095f, 0.72f, 0.095f), matBaseboard);
+            CreateStaticBox(desk.transform, "Leg_BR", new Vector3(1.20f, 0.36f, 0.56f), new Vector3(0.095f, 0.72f, 0.095f), matBaseboard);
 
-            // Masa Lambası ve sıcak ışık
-            GameObject lamp = new GameObject("BrassDeskLamp");
+            // Klasik Pirinç & Yeşil Camlı Bankacı Masa Lambası
+            GameObject lamp = new GameObject("BankerDeskLamp");
             lamp.transform.SetParent(desk.transform, false);
-            lamp.transform.localPosition = new Vector3(-0.88f, 0.80f, 0.34f);
-            CreateStaticBox(lamp.transform, "LampBase", new Vector3(0f, 0.02f, 0f), new Vector3(0.18f, 0.04f, 0.18f), matBrass, false);
-            CreateStaticBox(lamp.transform, "LampStem", new Vector3(0f, 0.22f, 0f), new Vector3(0.03f, 0.38f, 0.03f), matBrass, false);
-            CreateStaticBox(lamp.transform, "LampShade", new Vector3(0.08f, 0.40f, -0.05f), new Vector3(0.24f, 0.10f, 0.16f), matMetalMatte, false);
-            CreateLight(lamp.transform, "WarmLampLight", LightType.Point, new Vector3(0.12f, 0.30f, -0.08f), Vector3.zero, ColorPalette.Hex("#FFD194"), 3.4f, 5.5f, 0f);
+            lamp.transform.localPosition = new Vector3(-0.96f, 0.795f, 0.36f);
+            CreateStaticBox(lamp.transform, "LampBase", new Vector3(0f, 0.02f, 0f), new Vector3(0.19f, 0.035f, 0.19f), matBrass, false);
+            CreateStaticBox(lamp.transform, "LampStem", new Vector3(0f, 0.21f, 0f), new Vector3(0.028f, 0.36f, 0.028f), matBrass, false);
+            CreateStaticBox(lamp.transform, "LampArm", new Vector3(0.05f, 0.38f, -0.04f), new Vector3(0.14f, 0.022f, 0.022f), matBrass, false);
+            CreateStaticBox(lamp.transform, "GreenGlassShade", new Vector3(0.09f, 0.39f, -0.05f), new Vector3(0.26f, 0.09f, 0.15f), matLampGreen, false);
+            CreateLight(lamp.transform, "WarmLampLight", LightType.Point, new Vector3(0.11f, 0.30f, -0.07f), Vector3.zero, ColorPalette.Hex("#FFD296"), 3.8f, 6.2f, 0f);
 
-            // Dekoratif kâğıt yığınları (etkileşimli belgelerden görsel ve konumsal olarak ayrılır)
-            CreateStaticBox(desk.transform, "DecorPaperStack_Left", new Vector3(-0.78f, 0.815f, -0.25f), new Vector3(0.26f, 0.03f, 0.34f), matPaper, false);
-            CreateStaticBox(desk.transform, "DecorPaperStack_Right", new Vector3(0.86f, 0.82f, 0.28f), new Vector3(0.24f, 0.04f, 0.32f), matPaper, false);
+            // Gerçekçi Masa Üstü Büro Prop'ları (etkileşimli belgelerden net ayrılır)
+            CreateStaticBox(desk.transform, "DecorFolderStack_L", new Vector3(-0.88f, 0.81f, -0.26f), new Vector3(0.27f, 0.032f, 0.35f), matFolder, false);
+            CreateStaticBox(desk.transform, "DecorBinder_R", new Vector3(1.02f, 0.825f, 0.34f), new Vector3(0.24f, 0.055f, 0.32f), matBurgundyFolder, false);
+            CreateStaticBox(desk.transform, "DeskPhoneBase", new Vector3(0.98f, 0.82f, -0.34f), new Vector3(0.20f, 0.06f, 0.22f), matTvBody, false);
+            CreateStaticBox(desk.transform, "DeskPhoneHandset", new Vector3(0.98f, 0.865f, -0.34f), new Vector3(0.06f, 0.035f, 0.24f), matTvBody, false);
+            CreateStaticCylinder(desk.transform, "CoffeeMug", new Vector3(-0.56f, 0.845f, 0.38f), new Vector3(0.075f, 0.052f, 0.075f), matPaper, false);
+            CreateStaticCylinder(desk.transform, "PenHolder", new Vector3(-0.68f, 0.855f, 0.26f), new Vector3(0.065f, 0.062f, 0.065f), matMetalMatte, false);
 
             // Açılıp kapanan çekmece
             GameObject drawerRoot = new GameObject("DeskDrawer");
             drawerRoot.transform.SetParent(desk.transform, false);
-            drawerRoot.transform.localPosition = new Vector3(0.74f, 0.56f, -0.45f);
-            GameObject drawerTray = CreateStaticBox(drawerRoot.transform, "DrawerTray", Vector3.zero, new Vector3(0.56f, 0.22f, 0.52f), matWoodDark, true);
-            CreateStaticBox(drawerTray.transform, "DrawerHandle", new Vector3(0f, 0f, -0.28f), new Vector3(0.16f, 0.03f, 0.04f), matBrass, false);
+            drawerRoot.transform.localPosition = new Vector3(0.76f, 0.56f, -0.46f);
+            GameObject drawerTray = CreateStaticBox(drawerRoot.transform, "DrawerTray", Vector3.zero, new Vector3(0.56f, 0.21f, 0.52f), matWoodDark, true);
+            CreateStaticBox(drawerTray.transform, "DrawerHandle", new Vector3(0f, 0f, -0.275f), new Vector3(0.16f, 0.028f, 0.04f), matBrass, false);
             HighlightableSurface drawerHl = drawerRoot.AddComponent<HighlightableSurface>();
             DeskDrawerInteractable drawerInteractable = drawerRoot.AddComponent<DeskDrawerInteractable>();
             drawerInteractable.Configure(drawerTray.transform, new Vector3(0f, 0f, -0.38f), drawerHl);
 
             // 3 Ayrı Etkileşimli Boş Test Belgesi (TEST BELGESİ A / B / C)
-            InspectableDocument docA = CreateDocument(desk.transform, "test_doc_a", "TEST BELGESİ A", "DOC-TEST-001", "A", new Vector3(-0.32f, 0.805f, -0.14f), 8f, matPaper);
-            InspectableDocument docB = CreateDocument(desk.transform, "test_doc_b", "TEST BELGESİ B", "DOC-TEST-002", "B", new Vector3(0.10f, 0.805f, 0.08f), -11f, matPaper);
-            InspectableDocument docC = CreateDocument(desk.transform, "test_doc_c", "TEST BELGESİ C", "DOC-TEST-003", "C", new Vector3(0.46f, 0.805f, -0.18f), 4f, matPaper);
+            InspectableDocument docA = CreateDocument(desk.transform, "test_doc_a", "TEST BELGESİ A", "DOC-TEST-001", "A", new Vector3(-0.34f, 0.80f, -0.15f), 7f, matPaper);
+            InspectableDocument docB = CreateDocument(desk.transform, "test_doc_b", "TEST BELGESİ B", "DOC-TEST-002", "B", new Vector3(0.08f, 0.80f, 0.08f), -10f, matPaper);
+            InspectableDocument docC = CreateDocument(desk.transform, "test_doc_c", "TEST BELGESİ C", "DOC-TEST-003", "C", new Vector3(0.46f, 0.80f, -0.18f), 4f, matPaper);
 
-            // 3. Solda Mantar Pano ve Eski Dosya Dolapları
+            // 4. MASANIN ETRAFINDA 6 ADET OTURULABİLİR SANDALYE (3 Güney + 3 Kuzey)
+            GameObject chairsRoot = new GameObject("DeskChairs_6Seats");
+            chairsRoot.transform.SetParent(root.transform, false);
+            float[] chairXs = { -0.82f, 0f, 0.82f };
+            var chairsList = new List<OfficeChairInteractable>(6);
+
+            for (int i = 0; i < 3; i++)
+            {
+                // Güney sırası (masaya kuzeye bakar: yaw = 0)
+                chairsList.Add(CreateOfficeChair(
+                    chairsRoot.transform,
+                    $"office_chair_s{i + 1}",
+                    $"Masa Koltuğu {i + 1}",
+                    new Vector3(chairXs[i], 0f, -0.76f),
+                    0f,
+                    matWoodDark,
+                    matLeather,
+                    matBrass));
+
+                // Kuzey sırası (masaya güneye bakar: yaw = 180)
+                chairsList.Add(CreateOfficeChair(
+                    chairsRoot.transform,
+                    $"office_chair_n{i + 1}",
+                    $"Masa Koltuğu {i + 4}",
+                    new Vector3(chairXs[i], 0f, 1.26f),
+                    180f,
+                    matWoodDark,
+                    matLeather,
+                    matBrass));
+            }
+
+            // 5. SOL DUVAR: ÇERÇEVELİ MANTAR PANO, APLİK IŞIK, DETAYLI ARŞİV DOLAPLARI VE ASKILIK
             GameObject westZone = new GameObject("WestCorkboardAndArchive");
             westZone.transform.SetParent(root.transform, false);
-            GameObject corkGo = CreateStaticBox(westZone.transform, "Corkboard", new Vector3(-3.92f, 1.58f, 0.4f), new Vector3(0.08f, 1.35f, 2.2f), matCork, true);
+            GameObject corkGo = CreateStaticBox(westZone.transform, "Corkboard", new Vector3(-3.92f, 1.58f, 0.40f), new Vector3(0.06f, 1.32f, 2.24f), matCork, true);
+            CreateStaticBox(corkGo.transform, "FrameTop", new Vector3(0.35f, 0.52f, 0f), new Vector3(1.4f, 0.05f, 1.04f), matBaseboard, false);
+            CreateStaticBox(corkGo.transform, "FrameBot", new Vector3(0.35f, -0.52f, 0f), new Vector3(1.4f, 0.05f, 1.04f), matBaseboard, false);
+            // Pano üstünde nötr indeks kartları (gerçek vaka bilgisi yok)
+            CreateStaticBox(corkGo.transform, "IndexCard_1", new Vector3(0.65f, 0.18f, -0.26f), new Vector3(0.2f, 0.18f, 0.12f), matPaper, false);
+            CreateStaticBox(corkGo.transform, "IndexCard_2", new Vector3(0.65f, -0.10f, 0.04f), new Vector3(0.2f, 0.22f, 0.14f), matFolder, false);
+            CreateStaticBox(corkGo.transform, "IndexCard_3", new Vector3(0.65f, 0.20f, 0.28f), new Vector3(0.2f, 0.16f, 0.11f), matPaper, false);
             HighlightableSurface corkHl = corkGo.AddComponent<HighlightableSurface>();
             CorkboardInteractable corkInteractable = corkGo.AddComponent<CorkboardInteractable>();
             corkInteractable.Configure(corkHl);
+            CreateLight(westZone.transform, "CorkboardLight", LightType.Point, new Vector3(-3.45f, 2.38f, 0.40f), Vector3.zero, ColorPalette.Hex("#F3DEC0"), 2.1f, 4.8f, 0f);
 
-            CreateStaticBox(westZone.transform, "FilingCabinet_1", new Vector3(-3.65f, 0.72f, -1.65f), new Vector3(0.62f, 1.44f, 0.56f), matMetalMatte, true);
-            CreateStaticBox(westZone.transform, "FilingCabinet_2", new Vector3(-3.65f, 0.72f, -2.28f), new Vector3(0.62f, 1.44f, 0.56f), matMetalMatte, true);
+            BuildDetailedFilingCabinet(westZone.transform, "FilingCabinet_1", new Vector3(-3.62f, 0f, -1.55f), matMetalMatte, matBrass, matFolder);
+            BuildDetailedFilingCabinet(westZone.transform, "FilingCabinet_2", new Vector3(-3.62f, 0f, -2.22f), matMetalMatte, matBrass, matFolder);
 
-            // 4. Sağda Televizyon ve Medya Ünitesi
+            // Köşe palto askılığı
+            GameObject coatRack = new GameObject("CornerCoatStand");
+            coatRack.transform.SetParent(westZone.transform, false);
+            coatRack.transform.localPosition = new Vector3(-3.55f, 0f, 2.45f);
+            CreateStaticCylinder(coatRack.transform, "Base", new Vector3(0f, 0.02f, 0f), new Vector3(0.38f, 0.02f, 0.38f), matBaseboard, false);
+            CreateStaticCylinder(coatRack.transform, "Pole", new Vector3(0f, 0.92f, 0f), new Vector3(0.055f, 0.92f, 0.055f), matBaseboard, false);
+            CreateStaticBox(coatRack.transform, "HooksCross", new Vector3(0f, 1.76f, 0f), new Vector3(0.28f, 0.03f, 0.28f), matBrass, false);
+
+            // 6. SAĞ DUVAR: DETAYLI MEDYA ÜNİTESİ VE TELEVİZYON
             GameObject eastZone = new GameObject("EastMediaUnit");
             eastZone.transform.SetParent(root.transform, false);
-            CreateStaticBox(eastZone.transform, "MediaConsole", new Vector3(3.55f, 0.38f, 0.35f), new Vector3(0.68f, 0.76f, 1.85f), matWoodDark, true);
+            CreateStaticBox(eastZone.transform, "MediaConsoleBody", new Vector3(3.52f, 0.38f, 0.35f), new Vector3(0.66f, 0.76f, 1.92f), matWoodDark, true);
+            CreateStaticBox(eastZone.transform, "MediaConsoleTop", new Vector3(3.52f, 0.78f, 0.35f), new Vector3(0.72f, 0.045f, 1.98f), matBaseboard, false);
+            CreateStaticBox(eastZone.transform, "VcrDeckProp", new Vector3(3.46f, 0.84f, -0.32f), new Vector3(0.36f, 0.08f, 0.44f), matTvBody, false);
+            CreateLight(eastZone.transform, "EastZoneFillLight", LightType.Point, new Vector3(2.85f, 2.35f, 0.35f), Vector3.zero, ColorPalette.Hex("#DCE6E8"), 1.85f, 5.6f, 0f);
 
             GameObject tvRoot = new GameObject("OfficeTV");
             tvRoot.transform.SetParent(eastZone.transform, false);
-            tvRoot.transform.localPosition = new Vector3(3.60f, 1.24f, 0.35f);
-            CreateStaticBox(tvRoot.transform, "TvBezel", Vector3.zero, new Vector3(0.10f, 0.84f, 1.42f), matTvBody, true);
-            GameObject tvScreenGo = CreateStaticBox(tvRoot.transform, "TvScreen", new Vector3(-0.055f, 0f, 0f), new Vector3(0.01f, 0.74f, 1.30f), matTvScreen, false);
+            tvRoot.transform.localPosition = new Vector3(3.56f, 1.28f, 0.35f);
+            CreateStaticBox(tvRoot.transform, "TvStandBase", new Vector3(0f, -0.46f, 0f), new Vector3(0.26f, 0.03f, 0.52f), matTvBody, false);
+            CreateStaticBox(tvRoot.transform, "TvStandNeck", new Vector3(0.02f, -0.38f, 0f), new Vector3(0.06f, 0.16f, 0.14f), matTvBody, false);
+            CreateStaticBox(tvRoot.transform, "TvBezel", Vector3.zero, new Vector3(0.08f, 0.84f, 1.44f), matTvBody, true);
+            GameObject tvScreenGo = CreateStaticBox(tvRoot.transform, "TvScreen", new Vector3(-0.046f, 0f, 0f), new Vector3(0.01f, 0.75f, 1.34f), matTvScreen, false);
             HighlightableSurface tvHl = tvRoot.AddComponent<HighlightableSurface>();
             OfficeTvInteractable tvInteractable = tvRoot.AddComponent<OfficeTvInteractable>();
             tvInteractable.Configure(tvScreenGo.GetComponent<Renderer>(), tvHl);
 
-            // Genel yumuşak dolgu ışığı
-            CreateLight(arch.transform, "OfficeFillLight", LightType.Point, new Vector3(0f, 2.65f, -0.3f), Vector3.zero, ColorPalette.Hex("#8FA4A8"), 0.85f, 10f, 0f);
+            // 7. AŞAMA 2 DIŞ GÖRÜNÜM DOĞRULAMA KARAKTERİ (Yerel Test Dedektifi)
+            GameObject testActorGo = new GameObject("RemoteDetectiveTestActor");
+            testActorGo.transform.SetParent(root.transform, false);
+            testActorGo.transform.localPosition = new Vector3(-2.15f, 0f, 0.25f);
+            testActorGo.transform.localRotation = Quaternion.Euler(0f, 95f, 0f);
+            CapsuleCollider actorCol = testActorGo.AddComponent<CapsuleCollider>();
+            actorCol.center = new Vector3(0f, 0.9f, 0f);
+            actorCol.radius = 0.30f;
+            actorCol.height = 1.75f;
+            RemoteDetectiveTestActor testActor = testActorGo.AddComponent<RemoteDetectiveTestActor>();
+            testActor.Configure(catalog, new Vector3(-2.15f, 0f, -1.35f), new Vector3(-2.15f, 0f, 1.55f));
 
-            // 5. Kamera Çapaları ve Birinci Şahıs Oyuncu
-            Transform menuCamAnchor = CreateAnchor(root.transform, "MenuCameraAnchor", new Vector3(-0.65f, 1.18f, -1.65f), new Vector3(11f, 18f, 0f));
-            Transform corkCamAnchor = CreateAnchor(root.transform, "CorkboardCameraAnchor", new Vector3(-2.45f, 1.58f, 0.4f), new Vector3(0f, -90f, 0f));
+            // 8. KAMERA ÇAPALARI VE OYUNCU
+            Transform menuCamAnchor = CreateAnchor(root.transform, "MenuCameraAnchor", new Vector3(-0.72f, 1.24f, -1.78f), new Vector3(12f, 20f, 0f));
+            Transform corkCamAnchor = CreateAnchor(root.transform, "CorkboardCameraAnchor", new Vector3(-2.42f, 1.58f, 0.40f), new Vector3(0f, -90f, 0f));
             Transform tvCamAnchor = CreateAnchor(root.transform, "TvCameraAnchor", new Vector3(2.05f, 1.28f, 0.35f), new Vector3(0f, 90f, 0f));
 
             GameObject playerGo = new GameObject("FirstPersonPlayer");
             playerGo.transform.SetParent(root.transform, false);
-            playerGo.transform.localPosition = new Vector3(0f, 0f, -2.05f);
+            playerGo.transform.localPosition = new Vector3(0f, 0f, -2.15f);
             CharacterController cc = playerGo.AddComponent<CharacterController>();
             cc.height = 1.75f;
-            cc.radius = 0.32f;
+            cc.radius = 0.30f;
             cc.center = new Vector3(0f, 0.88f, 0f);
             cc.stepOffset = 0.25f;
 
             GameObject camPivot = new GameObject("CameraPivot");
             camPivot.transform.SetParent(playerGo.transform, false);
-            camPivot.transform.localPosition = new Vector3(0f, 1.62f, 0f);
+            camPivot.transform.localPosition = new Vector3(0f, 1.64f, 0f);
 
             Transform docHoldAnchor = CreateAnchor(camPivot.transform, "DocumentHoldAnchor", new Vector3(0f, -0.12f, 0.52f), new Vector3(78f, 180f, 0f));
 
@@ -575,11 +630,11 @@ namespace VakaOdasi.Editor
             Camera mainCam = mainCamGo.AddComponent<Camera>();
             mainCam.nearClipPlane = 0.08f;
             mainCam.farClipPlane = 60f;
-            mainCam.fieldOfView = 58f;
+            mainCam.fieldOfView = 60f;
             mainCam.backgroundColor = ColorPalette.Charcoal;
             mainCamGo.AddComponent<AudioListener>();
 
-            // 6. 3D Karakter Önizleme Sahnesi (uzak koordinatta izole)
+            // 9. 3D KARAKTER ÖNİZLEME SAHNESİ
             GameObject previewStage = new GameObject("CharacterPreviewStage");
             previewStage.transform.SetParent(root.transform, false);
             previewStage.transform.position = new Vector3(60f, 0f, 0f);
@@ -594,13 +649,13 @@ namespace VakaOdasi.Editor
             prevCam.backgroundColor = ColorPalette.Charcoal;
             prevCam.fieldOfView = 38f;
 
-            CreateLight(previewStage.transform, "PreviewKeyLight", LightType.Point, new Vector3(1.5f, 2.2f, -1.5f), Vector3.zero, ColorPalette.Hex("#FFD6A1"), 3.2f, 8f, 0f);
-            CreateLight(previewStage.transform, "PreviewRimLight", LightType.Point, new Vector3(-1.5f, 1.8f, 1.2f), Vector3.zero, ColorPalette.Hex("#73B0B2"), 2.4f, 8f, 0f);
+            CreateLight(previewStage.transform, "PreviewKeyLight", LightType.Point, new Vector3(1.5f, 2.2f, -1.5f), Vector3.zero, ColorPalette.Hex("#FFD6A1"), 3.6f, 8f, 0f);
+            CreateLight(previewStage.transform, "PreviewRimLight", LightType.Point, new Vector3(-1.5f, 1.8f, 1.2f), Vector3.zero, ColorPalette.Hex("#73B0B2"), 2.6f, 8f, 0f);
 
             CharacterPreviewRig previewRig = previewStage.AddComponent<CharacterPreviewRig>();
             previewRig.Configure(turntable, prevCam, null);
 
-            // 7. Servisler, Ses ve Keşif Orkestratörü
+            // 10. SERVİSLER VE ORKESTRASYON
             GameObject systemsGo = new GameObject("AppSystems");
             systemsGo.transform.SetParent(root.transform, false);
 
@@ -629,11 +684,13 @@ namespace VakaOdasi.Editor
                 audioController,
                 docHoldAnchor,
                 new[] { docA, docB, docC },
+                chairsList.ToArray(),
                 drawerInteractable,
                 corkInteractable,
-                tvInteractable);
+                tvInteractable,
+                testActor);
 
-            // 8. Canvas, SafeArea ve EventSystem
+            // 11. CANVAS VE EVENTSYSTEM
             GameObject esGo = new GameObject("EventSystem", typeof(EventSystem), typeof(InputSystemUIInputModule));
             esGo.transform.SetParent(root.transform, false);
 
@@ -660,16 +717,90 @@ namespace VakaOdasi.Editor
             EditorSceneManager.SaveScene(scene, scenePath);
         }
 
+        private static OfficeChairInteractable CreateOfficeChair(
+            Transform parent,
+            string chairId,
+            string label,
+            Vector3 localPos,
+            float yawDegrees,
+            Material woodMat,
+            Material leatherMat,
+            Material brassMat)
+        {
+            GameObject chairRoot = new GameObject($"Chair_{chairId}");
+            chairRoot.transform.SetParent(parent, false);
+            chairRoot.transform.localPosition = localPos;
+            chairRoot.transform.localRotation = Quaternion.Euler(0f, yawDegrees, 0f);
+
+            BoxCollider interactionCol = chairRoot.AddComponent<BoxCollider>();
+            interactionCol.center = new Vector3(0f, 0.48f, 0f);
+            interactionCol.size = new Vector3(0.56f, 0.96f, 0.56f);
+
+            // Oturma minderi, sırtlık, kolçaklar ve 4 ayak
+            CreateStaticBox(chairRoot.transform, "SeatCushion", new Vector3(0f, 0.46f, 0f), new Vector3(0.50f, 0.06f, 0.48f), leatherMat, false);
+            CreateStaticBox(chairRoot.transform, "SeatFrame", new Vector3(0f, 0.42f, 0f), new Vector3(0.52f, 0.04f, 0.50f), woodMat, false);
+            CreateStaticBox(chairRoot.transform, "BackrestFrame", new Vector3(0f, 0.76f, -0.22f), new Vector3(0.50f, 0.54f, 0.045f), woodMat, false);
+            CreateStaticBox(chairRoot.transform, "BackrestPad", new Vector3(0f, 0.78f, -0.195f), new Vector3(0.44f, 0.42f, 0.035f), leatherMat, false);
+            CreateStaticBox(chairRoot.transform, "Armrest_L", new Vector3(-0.24f, 0.63f, -0.02f), new Vector3(0.045f, 0.035f, 0.42f), woodMat, false);
+            CreateStaticBox(chairRoot.transform, "Armrest_R", new Vector3(0.24f, 0.63f, -0.02f), new Vector3(0.045f, 0.035f, 0.42f), woodMat, false);
+            CreateStaticBox(chairRoot.transform, "ArmPost_L", new Vector3(-0.24f, 0.53f, 0.14f), new Vector3(0.04f, 0.18f, 0.04f), woodMat, false);
+            CreateStaticBox(chairRoot.transform, "ArmPost_R", new Vector3(0.24f, 0.53f, 0.14f), new Vector3(0.04f, 0.18f, 0.04f), woodMat, false);
+
+            float[] lx = { -0.21f, 0.21f };
+            float[] lz = { -0.20f, 0.20f };
+            for (int ix = 0; ix < 2; ix++)
+            {
+                for (int iz = 0; iz < 2; iz++)
+                {
+                    CreateStaticBox(chairRoot.transform, $"Leg_{ix}_{iz}", new Vector3(lx[ix], 0.21f, lz[iz]), new Vector3(0.048f, 0.42f, 0.048f), woodMat, false);
+                    CreateStaticBox(chairRoot.transform, $"Tip_{ix}_{iz}", new Vector3(lx[ix], 0.015f, lz[iz]), new Vector3(0.052f, 0.03f, 0.052f), brassMat, false);
+                }
+            }
+
+            Transform seatAnchor = CreateAnchor(chairRoot.transform, "SeatAnchor", new Vector3(0f, 0.48f, 0.04f), Vector3.zero);
+            Transform standExit = CreateAnchor(chairRoot.transform, "StandExitAnchor", new Vector3(0f, 0f, -0.68f), Vector3.zero);
+
+            HighlightableSurface hl = chairRoot.AddComponent<HighlightableSurface>();
+            OfficeChairInteractable chair = chairRoot.AddComponent<OfficeChairInteractable>();
+            chair.Configure(chairId, label, seatAnchor, standExit, hl);
+            return chair;
+        }
+
+        private static void BuildDetailedFilingCabinet(Transform parent, string name, Vector3 localPos, Material metalMat, Material brassMat, Material boxMat)
+        {
+            GameObject cab = new GameObject(name);
+            cab.transform.SetParent(parent, false);
+            cab.transform.localPosition = localPos;
+            CreateStaticBox(cab.transform, "Body", new Vector3(0f, 0.74f, 0f), new Vector3(0.62f, 1.48f, 0.54f), metalMat, true);
+
+            for (int d = 0; d < 4; d++)
+            {
+                float y = 0.22f + d * 0.34f;
+                CreateStaticBox(cab.transform, $"DrawerFace_{d}", new Vector3(0.315f, y, 0f), new Vector3(0.02f, 0.30f, 0.48f), metalMat, false);
+                CreateStaticBox(cab.transform, $"LabelCard_{d}", new Vector3(0.33f, y + 0.06f, 0f), new Vector3(0.01f, 0.045f, 0.10f), brassMat, false);
+                CreateStaticBox(cab.transform, $"Handle_{d}", new Vector3(0.335f, y - 0.03f, 0f), new Vector3(0.02f, 0.022f, 0.13f), brassMat, false);
+            }
+
+            CreateStaticBox(cab.transform, "ArchiveBoxTop", new Vector3(0f, 1.58f, 0f), new Vector3(0.42f, 0.20f, 0.36f), boxMat, false);
+        }
+
+        private static void BuildCeilingFixture(Transform parent, string name, Vector3 pos, Material metalMat, Material bulbMat, Color lightCol, float intensity, float range)
+        {
+            GameObject fix = new GameObject(name);
+            fix.transform.SetParent(parent, false);
+            fix.transform.localPosition = pos;
+            CreateStaticCylinder(fix.transform, "Mount", new Vector3(0f, 0.10f, 0f), new Vector3(0.22f, 0.03f, 0.22f), metalMat, false);
+            CreateStaticBox(fix.transform, "Housing", new Vector3(0f, 0.03f, 0f), new Vector3(0.76f, 0.05f, 0.28f), metalMat, false);
+            CreateStaticBox(fix.transform, "Diffuser", new Vector3(0f, -0.005f, 0f), new Vector3(0.70f, 0.025f, 0.22f), bulbMat, false);
+            CreateLight(fix.transform, "FixturePointLight", LightType.Point, new Vector3(0f, -0.14f, 0f), Vector3.zero, lightCol, intensity, range, 0f);
+        }
+
         private static InspectableDocument CreateDocument(Transform parent, string id, string title, string number, string code, Vector3 localPos, float yaw, Material paperMat)
         {
             GameObject docGo = CreateStaticBox(parent, $"Interactable_{id}", localPos, new Vector3(0.24f, 0.008f, 0.32f), paperMat, true);
             docGo.transform.localRotation = Quaternion.Euler(0f, yaw, 0f);
-            // Küçük belge için makul dokunma toleransı
             BoxCollider col = docGo.GetComponent<BoxCollider>();
-            if (col != null)
-            {
-                col.size = new Vector3(1.25f, 5.5f, 1.25f);
-            }
+            if (col != null) col.size = new Vector3(1.25f, 5.5f, 1.25f);
 
             HighlightableSurface hl = docGo.AddComponent<HighlightableSurface>();
             InspectableDocument doc = docGo.AddComponent<InspectableDocument>();
@@ -680,6 +811,23 @@ namespace VakaOdasi.Editor
         private static GameObject CreateStaticBox(Transform parent, string name, Vector3 localPos, Vector3 scale, Material mat, bool withCollider = true)
         {
             GameObject go = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            go.name = name;
+            go.transform.SetParent(parent, false);
+            go.transform.localPosition = localPos;
+            go.transform.localScale = scale;
+            if (!withCollider)
+            {
+                Collider c = go.GetComponent<Collider>();
+                if (c != null) Object.DestroyImmediate(c);
+            }
+            Renderer r = go.GetComponent<Renderer>();
+            if (r != null && mat != null) r.sharedMaterial = mat;
+            return go;
+        }
+
+        private static GameObject CreateStaticCylinder(Transform parent, string name, Vector3 localPos, Vector3 scale, Material mat, bool withCollider = true)
+        {
+            GameObject go = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
             go.name = name;
             go.transform.SetParent(parent, false);
             go.transform.localPosition = localPos;
@@ -728,7 +876,21 @@ namespace VakaOdasi.Editor
             return created;
         }
 
-        private static Material LoadOrCreateMaterial(string name, Color color, float smoothness, float metallic = 0f, Color emission = default)
+        private static Texture2D SaveOrLoadGeneratedTexture(string name, System.Func<Texture2D> generator)
+        {
+            string pngPath = $"{MaterialsFolder}/{name}.png";
+            Texture2D existing = AssetDatabase.LoadAssetAtPath<Texture2D>(pngPath);
+            if (existing != null) return existing;
+
+            Texture2D temp = generator();
+            byte[] png = temp.EncodeToPNG();
+            Object.DestroyImmediate(temp);
+            File.WriteAllBytes(pngPath, png);
+            AssetDatabase.ImportAsset(pngPath, ImportAssetOptions.ForceSynchronousImport);
+            return AssetDatabase.LoadAssetAtPath<Texture2D>(pngPath);
+        }
+
+        private static Material LoadOrCreateMaterial(string name, Color color, float smoothness, float metallic = 0f, Color emission = default, Texture2D albedoTex = null, Vector2 tiling = default)
         {
             string path = $"{MaterialsFolder}/{name}.mat";
             Material existing = AssetDatabase.LoadAssetAtPath<Material>(path);
@@ -738,17 +900,25 @@ namespace VakaOdasi.Editor
                             ?? Shader.Find("Universal Render Pipeline/Simple Lit")
                             ?? Shader.Find("Standard")
                             ?? Shader.Find("Sprites/Default");
-            if (shader == null)
-            {
-                Debug.LogWarning($"[Vaka Odasi] Uygun shader bulunamadı ({name}); varsayılan materyal kullanılacak.");
-                return null;
-            }
+            if (shader == null) return null;
 
             Material mat = new Material(shader);
             mat.color = color;
             if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", color);
             if (mat.HasProperty("_Smoothness")) mat.SetFloat("_Smoothness", smoothness);
             if (mat.HasProperty("_Metallic")) mat.SetFloat("_Metallic", metallic);
+
+            if (albedoTex != null)
+            {
+                mat.mainTexture = albedoTex;
+                if (mat.HasProperty("_BaseMap")) mat.SetTexture("_BaseMap", albedoTex);
+                if (tiling != default)
+                {
+                    mat.mainTextureScale = tiling;
+                    if (mat.HasProperty("_BaseMap")) mat.SetTextureScale("_BaseMap", tiling);
+                }
+            }
+
             if (emission != default && mat.HasProperty("_EmissionColor"))
             {
                 mat.EnableKeyword("_EMISSION");
