@@ -240,45 +240,122 @@ namespace VakaOdasi.Editor
         {
             try
             {
+                // 1. com.unity.ugui paketindeki TMP SDF shader'larını bul ve Always Included Shaders'a ekle
+                Shader mobileSdfShader = FindTmpShader("TMP_SDF-Mobile", "TextMeshPro/Mobile/Distance Field");
+                Shader fullSdfShader = FindTmpShader("TMP_SDF", "TextMeshPro/Distance Field");
+                Shader chosenShader = mobileSdfShader ?? fullSdfShader;
+
+                AddShaderToAlwaysIncluded(mobileSdfShader);
+                AddShaderToAlwaysIncluded(fullSdfShader);
+
+                // 2. Resources/VakaOdasiFallbackFont.asset oluştur (Türkçe dahil dinamik SDF atlası)
                 string fontAssetPath = "Assets/_Game/Resources/VakaOdasiFallbackFont.asset";
-                if (AssetDatabase.LoadAssetAtPath<TMP_FontAsset>(fontAssetPath) != null)
-                {
-                    return;
-                }
+                TMP_FontAsset fontAsset = AssetDatabase.LoadAssetAtPath<TMP_FontAsset>(fontAssetPath);
 
-                // Batch/headless ortamda TMP shader veya TMP_Settings henüz hazır değilse NRE önle.
-                Shader tmpShader = Shader.Find("TextMeshPro/Mobile/Distance Field") ?? Shader.Find("TextMeshPro/Distance Field");
-                if (tmpShader == null)
+                if (fontAsset == null)
                 {
-                    Debug.LogWarning("[Vaka Odasi] TMP Distance Field shader bulunamadı; fallback font runtime'da oluşturulacak.");
-                    return;
-                }
-
-                Font builtinFont = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-                if (builtinFont == null)
-                {
-                    return;
-                }
-
-                TMP_FontAsset created = TMP_FontAsset.CreateFontAsset(builtinFont);
-                if (created != null)
-                {
-                    created.name = "VakaOdasiFallbackFont";
-                    AssetDatabase.CreateAsset(created, fontAssetPath);
-                    if (created.atlasTexture != null)
+                    Font builtinFont = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+                    if (builtinFont != null)
                     {
-                        AssetDatabase.AddObjectToAsset(created.atlasTexture, created);
-                    }
-                    if (created.material != null)
-                    {
-                        AssetDatabase.AddObjectToAsset(created.material, created);
+                        fontAsset = TMP_FontAsset.CreateFontAsset(builtinFont);
+                        if (fontAsset != null)
+                        {
+                            fontAsset.name = "VakaOdasiFallbackFont";
+                            if (fontAsset.material != null && chosenShader != null && fontAsset.material.shader == null)
+                            {
+                                fontAsset.material.shader = chosenShader;
+                            }
+                            AssetDatabase.CreateAsset(fontAsset, fontAssetPath);
+                            if (fontAsset.atlasTexture != null)
+                            {
+                                AssetDatabase.AddObjectToAsset(fontAsset.atlasTexture, fontAsset);
+                            }
+                            if (fontAsset.material != null)
+                            {
+                                AssetDatabase.AddObjectToAsset(fontAsset.material, fontAsset);
+                            }
+                            EditorUtility.SetDirty(fontAsset);
+                        }
                     }
                 }
+
+                // 3. Resources/TMP Settings.asset oluştur (TMP_Settings null ise WebGL'de ArgumentNullException: collection verir)
+                string tmpSettingsPath = "Assets/_Game/Resources/TMP Settings.asset";
+                TMP_Settings tmpSettings = AssetDatabase.LoadAssetAtPath<TMP_Settings>(tmpSettingsPath);
+                if (tmpSettings == null)
+                {
+                    tmpSettings = ScriptableObject.CreateInstance<TMP_Settings>();
+                    AssetDatabase.CreateAsset(tmpSettings, tmpSettingsPath);
+                }
+
+                if (tmpSettings != null)
+                {
+                    SerializedObject so = new SerializedObject(tmpSettings);
+                    SerializedProperty defFontProp = so.FindProperty("m_defaultFontAsset");
+                    if (defFontProp != null && fontAsset != null)
+                    {
+                        defFontProp.objectReferenceValue = fontAsset;
+                    }
+                    SerializedProperty fallbackListProp = so.FindProperty("m_fallbackFontAssets");
+                    if (fallbackListProp != null && fontAsset != null && fallbackListProp.arraySize == 0)
+                    {
+                        fallbackListProp.arraySize = 1;
+                        fallbackListProp.GetArrayElementAtIndex(0).objectReferenceValue = fontAsset;
+                    }
+                    SerializedProperty dynamicProp = so.FindProperty("m_EnableWordWrapping");
+                    if (dynamicProp != null) dynamicProp.boolValue = true;
+                    so.ApplyModifiedPropertiesWithoutUndo();
+                    EditorUtility.SetDirty(tmpSettings);
+                }
+
+                Debug.Log($"[Vaka Odasi] TMP ayarları ve fallback font hazırlandı. Shader={(chosenShader != null ? chosenShader.name : "NULL")}, Font={(fontAsset != null ? fontAsset.name : "NULL")}");
             }
             catch (System.Exception ex)
             {
-                Debug.LogWarning($"[Vaka Odasi] Fallback TMP font üretiminde uyarı (runtime fallback kullanılacak): {ex.Message}");
+                Debug.LogWarning($"[Vaka Odasi] Fallback TMP font üretiminde uyarı: {ex}");
             }
+        }
+
+        private static Shader FindTmpShader(string fileNameHint, string shaderName)
+        {
+            Shader s = Shader.Find(shaderName);
+            if (s != null) return s;
+
+            string[] guids = AssetDatabase.FindAssets($"{fileNameHint} t:Shader");
+            for (int i = 0; i < guids.Length; i++)
+            {
+                string path = AssetDatabase.GUIDToAssetPath(guids[i]);
+                Shader loaded = AssetDatabase.LoadAssetAtPath<Shader>(path);
+                if (loaded != null && (loaded.name == shaderName || Path.GetFileNameWithoutExtension(path) == fileNameHint))
+                {
+                    return loaded;
+                }
+            }
+            return null;
+        }
+
+        private static void AddShaderToAlwaysIncluded(Shader shader)
+        {
+            if (shader == null) return;
+            Object[] gfxAssets = AssetDatabase.LoadAllAssetsAtPath("ProjectSettings/GraphicsSettings.asset");
+            if (gfxAssets == null || gfxAssets.Length == 0 || gfxAssets[0] == null) return;
+
+            SerializedObject so = new SerializedObject(gfxAssets[0]);
+            SerializedProperty list = so.FindProperty("m_AlwaysIncludedShaders");
+            if (list == null) return;
+
+            for (int i = 0; i < list.arraySize; i++)
+            {
+                if (list.GetArrayElementAtIndex(i).objectReferenceValue == shader)
+                {
+                    return;
+                }
+            }
+
+            int idx = list.arraySize;
+            list.InsertArrayElementAtIndex(idx);
+            list.GetArrayElementAtIndex(idx).objectReferenceValue = shader;
+            so.ApplyModifiedPropertiesWithoutUndo();
         }
 
         private static void EnsureBothInputHandlersEnabled()

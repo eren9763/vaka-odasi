@@ -17,10 +17,17 @@ namespace VakaOdasi.UI
             cachedFallbackFont = Resources.Load<TMP_FontAsset>("VakaOdasiFallbackFont");
             if (cachedFallbackFont == null)
             {
-                Font osFont = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-                if (osFont != null)
+                try
                 {
-                    cachedFallbackFont = TMP_FontAsset.CreateFontAsset(osFont);
+                    Font osFont = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+                    if (osFont != null)
+                    {
+                        cachedFallbackFont = TMP_FontAsset.CreateFontAsset(osFont);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Debug.LogWarning($"[Vaka Odasi] Runtime TMP fallback font oluşturulamadı: {ex.Message}");
                 }
             }
             return cachedFallbackFont;
