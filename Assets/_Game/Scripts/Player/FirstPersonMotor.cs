@@ -19,7 +19,7 @@ namespace VakaOdasi.Player
         [SerializeField] private float minPitch = -75f;
         [SerializeField] private float maxPitch = 75f;
         [SerializeField] private float standingEyeHeight = 1.64f;
-        [SerializeField] private float seatedEyeHeight = 1.18f;
+        [SerializeField] private float seatedEyeHeight = 1.12f;
 
         private CharacterController controller;
         private Vector2 touchMoveInput;
@@ -30,9 +30,24 @@ namespace VakaOdasi.Player
         private bool isControlLocked = true;
         private bool desktopCursorLocked;
 
+        // Yumuşak oturma / kalkma durumu
         private bool isSeated;
+        private bool isSeatTransitioning;
+        private float seatTransitionTimer;
+        private const float SeatTransitionDuration = 0.38f;
+        private Vector3 seatStartWorldPos;
+        private Vector3 seatTargetWorldPos;
+        private Quaternion seatStartWorldRot;
+        private Quaternion seatTargetWorldRot;
+        private float seatStartEyeHeight;
+        private float seatTargetEyeHeight;
+        private float seatStartPitch;
+        private float seatTargetPitch;
+
         private Vector3 seatedStandExitWorldPos;
         private string activeChairId = string.Empty;
+        private float seatedCooldownUntil;
+        private bool touchStickReleasedSinceSit;
 
         private float sensitivityMultiplier = 1f;
         private bool disableCameraBob;
@@ -152,28 +167,50 @@ namespace VakaOdasi.Player
 
         public void SitOnChair(string chairId, Vector3 seatWorldPos, Quaternion lookRotation, Vector3 standExitWorldPos)
         {
+            ResolveCameraPivot();
             isSeated = true;
             activeChairId = chairId ?? string.Empty;
             seatedStandExitWorldPos = standExitWorldPos;
             verticalVelocity = 0f;
             CurrentSpeedNormalized = 0f;
 
-            bool prevEnabled = controller.enabled;
-            controller.enabled = false;
-            transform.position = new Vector3(seatWorldPos.x, 0f, seatWorldPos.z);
+            // Otururken sandalye/masa collider'larının oyuncuyu dışarı itmemesi için CharacterController devre dışı bırakılır
+            if (controller != null) controller.enabled = false;
+
             Vector3 forwardFlat = lookRotation * Vector3.forward;
             forwardFlat.y = 0f;
-            if (forwardFlat.sqrMagnitude > 0.001f)
+            Quaternion targetRot = forwardFlat.sqrMagnitude > 0.001f
+                ? Quaternion.LookRotation(forwardFlat.normalized, Vector3.up)
+                : transform.rotation;
+
+            // Oturulduğunda anında geri kalkmayı önleyen kilit süresi ve joystick bırakma şartı
+            seatedCooldownUntil = Time.unscaledTime + 0.65f;
+            touchStickReleasedSinceSit = touchMoveInput.sqrMagnitude < 0.05f;
+
+            if (reduceMotion)
             {
-                transform.rotation = Quaternion.LookRotation(forwardFlat.normalized, Vector3.up);
+                isSeatTransitioning = false;
+                transform.SetPositionAndRotation(new Vector3(seatWorldPos.x, 0f, seatWorldPos.z), targetRot);
+                pitch = 16f;
+                if (cameraPivot != null && cameraPivot != transform)
+                {
+                    cameraPivot.localPosition = new Vector3(0f, seatedEyeHeight, 0f);
+                    cameraPivot.localRotation = Quaternion.Euler(pitch, 0f, 0f);
+                }
             }
-            pitch = 10f;
-            if (cameraPivot != null && cameraPivot != transform)
+            else
             {
-                cameraPivot.localPosition = new Vector3(0f, seatedEyeHeight, 0f);
-                cameraPivot.localRotation = Quaternion.Euler(pitch, 0f, 0f);
+                isSeatTransitioning = true;
+                seatTransitionTimer = 0f;
+                seatStartWorldPos = transform.position;
+                seatTargetWorldPos = new Vector3(seatWorldPos.x, 0f, seatWorldPos.z);
+                seatStartWorldRot = transform.rotation;
+                seatTargetWorldRot = targetRot;
+                seatStartEyeHeight = cameraPivot != null ? cameraPivot.localPosition.y : standingEyeHeight;
+                seatTargetEyeHeight = seatedEyeHeight;
+                seatStartPitch = pitch;
+                seatTargetPitch = 16f;
             }
-            controller.enabled = prevEnabled;
 
             OnSeatedStateChanged?.Invoke(true);
         }
@@ -181,18 +218,19 @@ namespace VakaOdasi.Player
         public void StandUp()
         {
             if (!isSeated) return;
+            ResolveCameraPivot();
+
             isSeated = false;
+            isSeatTransitioning = false;
             activeChairId = string.Empty;
 
-            bool prevEnabled = controller.enabled;
-            controller.enabled = false;
             transform.position = new Vector3(seatedStandExitWorldPos.x, 0f, seatedStandExitWorldPos.z);
             if (cameraPivot != null && cameraPivot != transform)
             {
                 cameraPivot.localPosition = new Vector3(0f, standingEyeHeight, 0f);
             }
-            controller.enabled = prevEnabled;
 
+            if (controller != null) controller.enabled = true;
             OnSeatedStateChanged?.Invoke(false);
         }
 
@@ -203,33 +241,68 @@ namespace VakaOdasi.Player
                 return;
             }
 
-            Vector2 move = ReadMoveInput();
-            Vector2 look = ReadLookInput();
-
-            ApplyLook(look);
-
-            // Otururken oyuncu serbestçe sağa-sola ve aşağı-yukarı bakabilir; yürümek istediğinde otomatik ayağa kalkar.
-            if (isSeated)
+            // Yumuşak sandalyeye oturma animasyonu
+            if (isSeatTransitioning)
             {
-                Keyboard kb = Keyboard.current;
-                bool jumpStand = kb != null && kb.spaceKey.wasPressedThisFrame;
-                if (move.sqrMagnitude > 0.22f || jumpStand)
+                seatTransitionTimer += Time.deltaTime;
+                float t = Mathf.Clamp01(seatTransitionTimer / SeatTransitionDuration);
+                float smooth = t * t * (3f - 2f * t);
+
+                transform.position = Vector3.Lerp(seatStartWorldPos, seatTargetWorldPos, smooth);
+                transform.rotation = Quaternion.Slerp(seatStartWorldRot, seatTargetWorldRot, smooth);
+                pitch = Mathf.Lerp(seatStartPitch, seatTargetPitch, smooth);
+
+                if (cameraPivot != null && cameraPivot != transform)
                 {
-                    StandUp();
+                    float eyeY = Mathf.Lerp(seatStartEyeHeight, seatTargetEyeHeight, smooth);
+                    cameraPivot.localPosition = new Vector3(0f, eyeY, 0f);
+                    cameraPivot.localRotation = Quaternion.Euler(pitch, 0f, 0f);
                 }
-                else
+
+                if (t >= 1f)
                 {
-                    if (cameraPivot != null && cameraPivot != transform)
-                    {
-                        Vector3 targetPos = new Vector3(0f, seatedEyeHeight, 0f);
-                        cameraPivot.localPosition = Vector3.Lerp(cameraPivot.localPosition, targetPos, Time.deltaTime * 10f);
-                    }
-                    return;
+                    isSeatTransitioning = false;
                 }
+                return;
             }
 
+            Vector2 look = ReadLookInput();
+            ApplyLook(look);
+
+            // Oturma modundayken: oyuncu masaya, belgelere ve odaya serbestçe bakabilir.
+            // Yanlışlıkla basılı kalmış WASD oturmayı bozmaz; yalnızca Boşluk / C tuşu, Ayağa Kalk butonu
+            // veya mobilde joystick tamamen bırakıldıktan sonra belirgin itme ile kalkılır.
+            if (isSeated)
+            {
+                if (touchMoveInput.sqrMagnitude < 0.05f)
+                {
+                    touchStickReleasedSinceSit = true;
+                }
+
+                if (Time.unscaledTime >= seatedCooldownUntil)
+                {
+                    Keyboard kb = Keyboard.current;
+                    bool explicitStandKey = kb != null && (kb.spaceKey.wasPressedThisFrame || kb.cKey.wasPressedThisFrame);
+                    bool intentionalStickWalk = touchStickReleasedSinceSit && touchMoveInput.sqrMagnitude > 0.72f;
+
+                    if (explicitStandKey || intentionalStickWalk)
+                    {
+                        StandUp();
+                        return;
+                    }
+                }
+
+                if (cameraPivot != null && cameraPivot != transform)
+                {
+                    Vector3 targetPos = new Vector3(0f, seatedEyeHeight, 0f);
+                    cameraPivot.localPosition = Vector3.Lerp(cameraPivot.localPosition, targetPos, Time.deltaTime * 10f);
+                }
+                return;
+            }
+
+            Vector2 move = ReadMoveInput();
             ApplyMovement(move);
-            ApplyCameraBob(move.sqrMagnitude > 0.01f && controller.isGrounded);
+            ApplyCameraBob(move.sqrMagnitude > 0.01f && controller != null && controller.isGrounded);
         }
 
         private Vector2 ReadMoveInput()
@@ -250,11 +323,9 @@ namespace VakaOdasi.Player
 
         private Vector2 ReadLookInput()
         {
-            // 1. Dokunmatik / LookTouchPad sürükleme (sol tık sağ alanda sürükleme dahil)
             Vector2 totalLook = queuedTouchLookDelta * (touchLookSensitivity * sensitivityMultiplier);
             queuedTouchLookDelta = Vector2.zero;
 
-            // 2. Masaüstü & WebGL fare bakışı (sağ tık basılı tutma veya imleç kilidi açıkken doğrudan fare hareketi)
             Mouse mouse = Mouse.current;
             if (mouse != null && (desktopCursorLocked || Cursor.lockState == CursorLockMode.Locked || mouse.rightButton.isPressed))
             {
@@ -262,7 +333,6 @@ namespace VakaOdasi.Player
                 totalLook += delta * (mouseLookSensitivity * sensitivityMultiplier);
             }
 
-            // 3. Klavye yön tuşlarıyla bakış desteği (touchpad kullananlar için yukarı/aşağı/sağ/sol bakış)
             Keyboard kb = Keyboard.current;
             if (kb != null)
             {
@@ -296,6 +366,8 @@ namespace VakaOdasi.Player
 
         private void ApplyMovement(Vector2 move)
         {
+            if (controller == null || !controller.enabled) return;
+
             CurrentSpeedNormalized = move.magnitude;
             Vector3 horizontal = (transform.right * move.x + transform.forward * move.y) * moveSpeed;
 

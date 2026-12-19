@@ -58,6 +58,7 @@ namespace VakaOdasi.Editor
             EnsureFallbackTmpFontAsset();
             EnsureBothInputHandlersEnabled();
             ConfigurePortraitsAsSprites();
+            ConfigureHumanoidFbxModelsIfPresent();
 
             ProjectBrandConfig brand = LoadOrCreateAsset<ProjectBrandConfig>($"{DataFolder}/BrandConfig.asset");
             CharacterCatalog catalog = LoadOrCreateAsset<CharacterCatalog>($"{DataFolder}/CharacterCatalog.asset");
@@ -165,12 +166,15 @@ namespace VakaOdasi.Editor
                 "Assets/_Game/Scripts",
                 "Assets/_Game/Art",
                 "Assets/_Game/Art/Portraits",
+                "Assets/_Game/Art/Characters",
+                "Assets/_Game/Art/Characters/Models",
                 "Assets/_Game/Art/Materials",
                 "Assets/_Game/Art/Fonts",
                 "Assets/_Game/Audio",
                 "Assets/_Game/UI",
                 "Assets/_Game/Data",
                 "Assets/_Game/Resources",
+                "Assets/_Game/Resources/Characters",
                 "Assets/_Game/Editor",
                 "Assets/_Game/Tests"
             };
@@ -326,6 +330,36 @@ namespace VakaOdasi.Editor
                 if (importer.spriteImportMode != SpriteImportMode.Single) { importer.spriteImportMode = SpriteImportMode.Single; changed = true; }
                 if (importer.maxTextureSize != 512) { importer.maxTextureSize = 512; changed = true; }
                 if (changed) importer.SaveAndReimport();
+            }
+        }
+
+        private static void ConfigureHumanoidFbxModelsIfPresent()
+        {
+            const string modelsDir = "Assets/_Game/Art/Characters/Models";
+            const string outResourcesDir = "Assets/_Game/Resources/Characters";
+            if (!Directory.Exists(modelsDir)) return;
+
+            string[] fbxFiles = Directory.GetFiles(modelsDir, "*.fbx", SearchOption.TopDirectoryOnly);
+            for (int i = 0; i < fbxFiles.Length; i++)
+            {
+                string assetPath = fbxFiles[i].Replace('\\', '/');
+                ModelImporter importer = AssetImporter.GetAtPath(assetPath) as ModelImporter;
+                if (importer != null && importer.animationType != ModelImporterAnimationType.Human)
+                {
+                    importer.animationType = ModelImporterAnimationType.Human;
+                    importer.avatarSetup = ModelImporterAvatarSetup.CreateFromThisModel;
+                    importer.SaveAndReimport();
+                }
+
+                GameObject modelAsset = AssetDatabase.LoadAssetAtPath<GameObject>(assetPath);
+                if (modelAsset == null) continue;
+
+                string baseName = Path.GetFileNameWithoutExtension(assetPath);
+                string prefabPath = $"{outResourcesDir}/{baseName}.prefab";
+                GameObject tempInstance = (GameObject)PrefabUtility.InstantiatePrefab(modelAsset);
+                PrefabUtility.SaveAsPrefabAsset(tempInstance, prefabPath);
+                Object.DestroyImmediate(tempInstance);
+                Debug.Log($"[Vaka Odasi] Gerçek Humanoid FBX modeli bağlandı: {prefabPath}");
             }
         }
 
@@ -529,7 +563,7 @@ namespace VakaOdasi.Editor
                     chairsRoot.transform,
                     $"office_chair_s{i + 1}",
                     $"Masa Koltuğu {i + 1}",
-                    new Vector3(chairXs[i], 0f, -0.76f),
+                    new Vector3(chairXs[i], 0f, -0.88f),
                     0f,
                     matWoodDark,
                     matLeather,
@@ -540,7 +574,7 @@ namespace VakaOdasi.Editor
                     chairsRoot.transform,
                     $"office_chair_n{i + 1}",
                     $"Masa Koltuğu {i + 4}",
-                    new Vector3(chairXs[i], 0f, 1.26f),
+                    new Vector3(chairXs[i], 0f, 1.38f),
                     180f,
                     matWoodDark,
                     matLeather,
@@ -738,8 +772,8 @@ namespace VakaOdasi.Editor
             chairRoot.transform.localRotation = Quaternion.Euler(0f, yawDegrees, 0f);
 
             BoxCollider interactionCol = chairRoot.AddComponent<BoxCollider>();
-            interactionCol.center = new Vector3(0f, 0.48f, 0f);
-            interactionCol.size = new Vector3(0.56f, 0.96f, 0.56f);
+            interactionCol.center = new Vector3(0f, 0.56f, -0.02f);
+            interactionCol.size = new Vector3(0.66f, 1.12f, 0.66f);
 
             // Oturma minderi, sırtlık, kolçaklar ve 4 ayak
             CreateStaticBox(chairRoot.transform, "SeatCushion", new Vector3(0f, 0.46f, 0f), new Vector3(0.50f, 0.06f, 0.48f), leatherMat, false);
@@ -762,12 +796,15 @@ namespace VakaOdasi.Editor
                 }
             }
 
-            Transform seatAnchor = CreateAnchor(chairRoot.transform, "SeatAnchor", new Vector3(0f, 0.48f, 0.04f), Vector3.zero);
-            Transform standExit = CreateAnchor(chairRoot.transform, "StandExitAnchor", new Vector3(0f, 0f, -0.68f), Vector3.zero);
+            // SeatAnchor oyuncuyu oturunca masa kenarına yaklaştırır ki masadaki belgelere rahatça uzanabilsin;
+            // FocusAnchor ise sırtlık/üst minder hizasında durur ki masa tablası görüş hattını kapatmasın.
+            Transform seatAnchor = CreateAnchor(chairRoot.transform, "SeatAnchor", new Vector3(0f, 0.48f, 0.16f), Vector3.zero);
+            Transform focusAnchor = CreateAnchor(chairRoot.transform, "FocusAnchor", new Vector3(0f, 0.78f, -0.10f), Vector3.zero);
+            Transform standExit = CreateAnchor(chairRoot.transform, "StandExitAnchor", new Vector3(0f, 0f, -0.74f), Vector3.zero);
 
             HighlightableSurface hl = chairRoot.AddComponent<HighlightableSurface>();
             OfficeChairInteractable chair = chairRoot.AddComponent<OfficeChairInteractable>();
-            chair.Configure(chairId, label, seatAnchor, standExit, hl);
+            chair.Configure(chairId, label, seatAnchor, standExit, hl, focusAnchor);
             return chair;
         }
 

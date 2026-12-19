@@ -579,7 +579,7 @@ namespace VakaOdasi.UI
             hudInteractButton.gameObject.SetActive(false);
 
             // Sandalyeden ayağa kalkma düğmesi
-            hudStandUpButton = UiFactory.CreateButton(rt, "StandUpBtn", "Ayağa Kalk (Boşluk / Yürü)", ColorPalette.PalePetrol, ColorPalette.OffWhite, () => explorationController?.StandUpFromChair(), 68f, 19f);
+            hudStandUpButton = UiFactory.CreateButton(rt, "StandUpBtn", "Ayağa Kalk (Boşluk / C)", ColorPalette.PalePetrol, ColorPalette.OffWhite, () => explorationController?.StandUpFromChair(), 68f, 19f);
             RectTransform standRt = hudStandUpButton.GetComponent<RectTransform>();
             standRt.anchorMin = new Vector2(0.5f, 0f);
             standRt.anchorMax = new Vector2(0.5f, 0f);

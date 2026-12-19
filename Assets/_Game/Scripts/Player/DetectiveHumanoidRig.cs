@@ -15,11 +15,18 @@ namespace VakaOdasi.Player
     }
 
     /// <summary>
-    /// 12 dedektif karakterin tamamı için ortak eklemli insansı rig ve prosedürel animasyon sistemi.
-    /// Yürüme, bekleme, belge alma, tutma, okuma, bırakma ve oturma pozlarını ve eldeki belge temsilini yönetir.
+    /// 12 dedektif karakterin tamamı için ortak insansı karakter rig'i:
+    /// 1) Eğer Resources/Characters/{characterId} (veya BaseFemale / BaseMale) altında gerçek
+    ///    SkinnedMeshRenderer + Humanoid FBX prefabı varsa otomatik olarak gerçek insan modelini yükler
+    ///    ve HumanBodyBones eklemlerine bağlanır.
+    /// 2) Harici FBX henüz eklenmemişse kutu/blok yerine yumuşak elipsoid/kapsül anatomili,
+    ///    gerçek insan oranlı organik prosedürel figür oluşturur.
     /// </summary>
     public sealed class DetectiveHumanoidRig : MonoBehaviour
     {
+        private Animator externalHumanoidAnimator;
+        private bool usingExternalHumanoidModel;
+
         private Transform pelvis;
         private Transform spine;
         private Transform chest;
@@ -53,6 +60,7 @@ namespace VakaOdasi.Player
         public DetectiveAnimState CurrentState => currentState;
         public string HeldDocumentCode => heldDocumentCode;
         public bool IsPaperVisible => heldPaperProxy != null && heldPaperProxy.activeSelf;
+        public bool IsUsingExternalHumanoidFbx => usingExternalHumanoidModel;
         public string CharacterId { get; private set; }
 
         public static DetectiveHumanoidRig BuildCharacter(Transform parent, DetectiveCharacterDefinition def)
@@ -74,6 +82,8 @@ namespace VakaOdasi.Player
             {
                 Destroy(transform.GetChild(i).gameObject);
             }
+            externalHumanoidAnimator = null;
+            usingExternalHumanoidModel = false;
             ConstructHierarchy(def);
             ApplyHeldPaperState();
         }
@@ -82,6 +92,71 @@ namespace VakaOdasi.Player
         {
             CharacterId = def.CharacterId;
             heightScale = def.HeightScale;
+
+            // 1. Önce gerçek Humanoid FBX prefabı var mı kontrol et (Resources/Characters/{characterId} veya BaseFemale/BaseMale)
+            if (TryAttachExternalHumanoidPrefab(def))
+            {
+                return;
+            }
+
+            // 2. Harici FBX yoksa organik elipsoid/kapsül anatomili insan figürü inşa et (köşeli kutu gövde kullanmaz)
+            BuildOrganicProceduralHuman(def);
+        }
+
+        private bool TryAttachExternalHumanoidPrefab(DetectiveCharacterDefinition def)
+        {
+            GameObject prefab = Resources.Load<GameObject>($"Characters/{def.CharacterId}");
+            if (prefab == null)
+            {
+                string fallbackKey = def.Gender == DetectiveGender.Female ? "Characters/BaseFemale" : "Characters/BaseMale";
+                prefab = Resources.Load<GameObject>(fallbackKey);
+            }
+
+            if (prefab == null)
+            {
+                return false;
+            }
+
+            GameObject instance = Instantiate(prefab, transform, false);
+            instance.name = $"HumanoidModel_{def.CharacterId}";
+            instance.transform.localPosition = Vector3.zero;
+            instance.transform.localRotation = Quaternion.identity;
+
+            Animator anim = instance.GetComponentInChildren<Animator>();
+            if (anim != null && anim.isHuman)
+            {
+                usingExternalHumanoidModel = true;
+                externalHumanoidAnimator = anim;
+
+                pelvis = anim.GetBoneTransform(HumanBodyBones.Hips);
+                spine = anim.GetBoneTransform(HumanBodyBones.Spine);
+                chest = anim.GetBoneTransform(HumanBodyBones.Chest) ?? spine;
+                neck = anim.GetBoneTransform(HumanBodyBones.Neck);
+                head = anim.GetBoneTransform(HumanBodyBones.Head);
+
+                leftShoulder = anim.GetBoneTransform(HumanBodyBones.LeftUpperArm);
+                leftForearm = anim.GetBoneTransform(HumanBodyBones.LeftLowerArm);
+                leftHand = anim.GetBoneTransform(HumanBodyBones.LeftHand);
+
+                rightShoulder = anim.GetBoneTransform(HumanBodyBones.RightUpperArm);
+                rightForearm = anim.GetBoneTransform(HumanBodyBones.RightLowerArm);
+                rightHand = anim.GetBoneTransform(HumanBodyBones.RightHand);
+
+                leftHip = anim.GetBoneTransform(HumanBodyBones.LeftUpperLeg);
+                leftCalf = anim.GetBoneTransform(HumanBodyBones.LeftLowerLeg);
+                rightHip = anim.GetBoneTransform(HumanBodyBones.RightUpperLeg);
+                rightCalf = anim.GetBoneTransform(HumanBodyBones.RightLowerLeg);
+
+                CreateHeldPaperSocketOnHand(rightHand != null ? rightHand : instance.transform);
+                return true;
+            }
+
+            Destroy(instance);
+            return false;
+        }
+
+        private void BuildOrganicProceduralHuman(DetectiveCharacterDefinition def)
+        {
             float h = def.HeightScale;
             float w = def.ShoulderWidthScale;
 
@@ -89,7 +164,7 @@ namespace VakaOdasi.Player
                             ?? Shader.Find("Standard")
                             ?? Shader.Find("Sprites/Default");
 
-            Material MakeMat(Color c, float smoothness = 0.25f, float metallic = 0f)
+            Material MakeMat(Color c, float smoothness = 0.20f, float metallic = 0f)
             {
                 Material m = new Material(shader);
                 m.color = c;
@@ -99,15 +174,16 @@ namespace VakaOdasi.Player
                 return m;
             }
 
-            Material skinMat = MakeMat(def.SkinTone, 0.12f);
+            Material skinMat = MakeMat(def.SkinTone, 0.14f);
+            Material lipMat = MakeMat(Color.Lerp(def.SkinTone, ColorPalette.WarningBurgundy, 0.24f), 0.18f);
             Material hairMat = MakeMat(def.HairColor, 0.16f);
-            Material coatMat = MakeMat(def.PrimaryGarmentColor, def.CoatSilhouette == CoatSilhouetteType.LeatherJacket ? 0.55f : 0.22f);
-            Material innerMat = MakeMat(def.SecondaryGarmentColor, 0.20f);
-            Material darkTrouserMat = MakeMat(Color.Lerp(def.SecondaryGarmentColor, ColorPalette.Charcoal, 0.65f), 0.22f);
-            Material shoeMat = MakeMat(ColorPalette.Hex("#1A1715"), 0.48f);
-            Material brassMat = MakeMat(ColorPalette.Brass, 0.72f, 0.80f);
-            Material eyeMat = MakeMat(ColorPalette.Hex("#1C2022"), 0.65f);
-            Material paperMat = MakeMat(ColorPalette.OffWhite, 0.12f);
+            Material coatMat = MakeMat(def.PrimaryGarmentColor, def.CoatSilhouette == CoatSilhouetteType.LeatherJacket ? 0.46f : 0.18f);
+            Material innerMat = MakeMat(def.SecondaryGarmentColor, 0.16f);
+            Material trouserMat = MakeMat(Color.Lerp(def.SecondaryGarmentColor, ColorPalette.Charcoal, 0.68f), 0.18f);
+            Material shoeMat = MakeMat(ColorPalette.Hex("#1A1715"), 0.44f);
+            Material brassMat = MakeMat(ColorPalette.Brass, 0.68f, 0.78f);
+            Material scleraMat = MakeMat(ColorPalette.Hex("#EAE6DF"), 0.35f);
+            Material irisMat = MakeMat(ColorPalette.Hex("#23292C"), 0.55f);
 
             Transform CreateJoint(Transform jointParent, string name, Vector3 localPos)
             {
@@ -117,7 +193,7 @@ namespace VakaOdasi.Player
                 return j.transform;
             }
 
-            GameObject AddMesh(Transform meshParent, string name, PrimitiveType type, Vector3 localPos, Vector3 localScale, Material mat, Vector3 localEuler = default)
+            GameObject AddShape(Transform meshParent, string name, PrimitiveType type, Vector3 localPos, Vector3 localScale, Material mat, Vector3 localEuler = default)
             {
                 GameObject go = GameObject.CreatePrimitive(type);
                 go.name = name;
@@ -132,121 +208,172 @@ namespace VakaOdasi.Player
                 return go;
             }
 
-            // İskelet kökleri
+            // İskelet eklem hiyerarşisi (1.72m gerçek insan oranı)
             pelvis = CreateJoint(transform, "Pelvis", new Vector3(0f, 0.92f * h, 0f));
-            spine = CreateJoint(pelvis, "Spine", new Vector3(0f, 0.12f * h, 0f));
-            chest = CreateJoint(spine, "Chest", new Vector3(0f, 0.22f * h, 0f));
-            neck = CreateJoint(chest, "Neck", new Vector3(0f, 0.20f * h, 0f));
-            head = CreateJoint(neck, "Head", new Vector3(0f, 0.10f * h, 0f));
+            spine = CreateJoint(pelvis, "Spine", new Vector3(0f, 0.11f * h, 0f));
+            chest = CreateJoint(spine, "Chest", new Vector3(0f, 0.21f * h, 0f));
+            neck = CreateJoint(chest, "Neck", new Vector3(0f, 0.21f * h, 0f));
+            head = CreateJoint(neck, "Head", new Vector3(0f, 0.09f * h, 0f));
 
-            // Kalça ve bacaklar (eklemli)
-            AddMesh(pelvis, "PelvisBlock", PrimitiveType.Cube, new Vector3(0f, 0.02f, 0f), new Vector3(0.32f * w, 0.16f * h, 0.20f), darkTrouserMat);
+            // Organik Kalça ve Bacaklar (Kapsül & Küre eklem geçişli — köşesiz!)
+            AddShape(pelvis, "PelvisRounded", PrimitiveType.Sphere, new Vector3(0f, 0.01f, 0f), new Vector3(0.31f * w, 0.20f * h, 0.21f), trouserMat);
 
-            leftHip = CreateJoint(pelvis, "LeftHip", new Vector3(-0.105f * w, -0.02f, 0f));
-            AddMesh(leftHip, "LeftThigh", PrimitiveType.Capsule, new Vector3(0f, -0.22f * h, 0f), new Vector3(0.135f, 0.24f * h, 0.145f), darkTrouserMat);
-            leftCalf = CreateJoint(leftHip, "LeftKnee", new Vector3(0f, -0.44f * h, 0f));
-            AddMesh(leftCalf, "LeftShin", PrimitiveType.Capsule, new Vector3(0f, -0.21f * h, 0f), new Vector3(0.115f, 0.23f * h, 0.12f), darkTrouserMat);
-            AddMesh(leftCalf, "LeftShoe", PrimitiveType.Cube, new Vector3(0f, -0.43f * h, 0.045f), new Vector3(0.11f, 0.085f, 0.24f), shoeMat);
+            leftHip = CreateJoint(pelvis, "LeftHip", new Vector3(-0.095f * w, -0.02f, 0f));
+            AddShape(leftHip, "LeftThigh", PrimitiveType.Capsule, new Vector3(0f, -0.21f * h, 0f), new Vector3(0.142f, 0.24f * h, 0.148f), trouserMat);
+            leftCalf = CreateJoint(leftHip, "LeftKnee", new Vector3(0f, -0.43f * h, 0f));
+            AddShape(leftCalf, "LeftKneeCap", PrimitiveType.Sphere, Vector3.zero, new Vector3(0.118f, 0.118f, 0.118f), trouserMat);
+            AddShape(leftCalf, "LeftShin", PrimitiveType.Capsule, new Vector3(0f, -0.21f * h, 0f), new Vector3(0.112f, 0.23f * h, 0.118f), trouserMat);
+            AddShape(leftCalf, "LeftShoe", PrimitiveType.Capsule, new Vector3(0f, -0.435f * h, 0.045f), new Vector3(0.105f, 0.125f, 0.088f), shoeMat, new Vector3(90f, 0f, 0f));
 
-            rightHip = CreateJoint(pelvis, "RightHip", new Vector3(0.105f * w, -0.02f, 0f));
-            AddMesh(rightHip, "RightThigh", PrimitiveType.Capsule, new Vector3(0f, -0.22f * h, 0f), new Vector3(0.135f, 0.24f * h, 0.145f), darkTrouserMat);
-            rightCalf = CreateJoint(rightHip, "RightKnee", new Vector3(0f, -0.44f * h, 0f));
-            AddMesh(rightCalf, "RightShin", PrimitiveType.Capsule, new Vector3(0f, -0.21f * h, 0f), new Vector3(0.115f, 0.23f * h, 0.12f), darkTrouserMat);
-            AddMesh(rightCalf, "RightShoe", PrimitiveType.Cube, new Vector3(0f, -0.43f * h, 0.045f), new Vector3(0.11f, 0.085f, 0.24f), shoeMat);
+            rightHip = CreateJoint(pelvis, "RightHip", new Vector3(0.095f * w, -0.02f, 0f));
+            AddShape(rightHip, "RightThigh", PrimitiveType.Capsule, new Vector3(0f, -0.21f * h, 0f), new Vector3(0.142f, 0.24f * h, 0.148f), trouserMat);
+            rightCalf = CreateJoint(rightHip, "RightKnee", new Vector3(0f, -0.43f * h, 0f));
+            AddShape(rightCalf, "RightKneeCap", PrimitiveType.Sphere, Vector3.zero, new Vector3(0.118f, 0.118f, 0.118f), trouserMat);
+            AddShape(rightCalf, "RightShin", PrimitiveType.Capsule, new Vector3(0f, -0.21f * h, 0f), new Vector3(0.112f, 0.23f * h, 0.118f), trouserMat);
+            AddShape(rightCalf, "RightShoe", PrimitiveType.Capsule, new Vector3(0f, -0.435f * h, 0.045f), new Vector3(0.105f, 0.125f, 0.088f), shoeMat, new Vector3(90f, 0f, 0f));
 
-            // Gövde ve Ceket/Palto katmanları
+            // Organik Bel, Göğüs Kafesi, Omuzlar ve Ceket/Palto Kesimi
             bool isLongCoat = def.CoatSilhouette == CoatSilhouetteType.TrenchCoat ||
                               def.CoatSilhouette == CoatSilhouetteType.LongOvercoat ||
                               def.CoatSilhouette == CoatSilhouetteType.ClassicOvercoat;
 
-            AddMesh(spine, "Abdomen", PrimitiveType.Cube, new Vector3(0f, 0.10f * h, 0f), new Vector3(0.34f * w, 0.24f * h, 0.21f), coatMat);
-            AddMesh(chest, "UpperTorso", PrimitiveType.Cube, new Vector3(0f, 0.06f * h, 0f), new Vector3(0.39f * w, 0.28f * h, 0.22f), coatMat);
-            AddMesh(chest, "ShirtV", PrimitiveType.Cube, new Vector3(0f, 0.09f * h, 0.045f), new Vector3(0.15f * w, 0.24f * h, 0.15f), innerMat);
-            AddMesh(chest, "LapelL", PrimitiveType.Cube, new Vector3(-0.095f * w, 0.11f * h, 0.105f), new Vector3(0.075f, 0.18f * h, 0.03f), coatMat, new Vector3(0f, 0f, -16f));
-            AddMesh(chest, "LapelR", PrimitiveType.Cube, new Vector3(0.095f * w, 0.11f * h, 0.105f), new Vector3(0.075f, 0.18f * h, 0.03f), coatMat, new Vector3(0f, 0f, 16f));
+            AddShape(spine, "WaistTaper", PrimitiveType.Capsule, new Vector3(0f, 0.09f * h, 0f), new Vector3(0.305f * w, 0.17f * h, 0.205f), coatMat);
+            AddShape(chest, "Ribcage", PrimitiveType.Capsule, new Vector3(0f, 0.05f * h, 0f), new Vector3(0.355f * w, 0.19f * h, 0.225f), coatMat);
+            // Yatay omuz köprüsü (insan trapez/deltoid hattı)
+            AddShape(chest, "ShoulderBridge", PrimitiveType.Capsule, new Vector3(0f, 0.145f * h, -0.005f), new Vector3(0.145f * h, 0.225f * w, 0.185f), coatMat, new Vector3(0f, 0f, 90f));
+            AddShape(chest, "InnerCollarShirt", PrimitiveType.Sphere, new Vector3(0f, 0.12f * h, 0.048f), new Vector3(0.16f * w, 0.18f * h, 0.14f), innerMat);
+
+            // Yumuşak kavisli ceket yakaları
+            AddShape(chest, "LapelL", PrimitiveType.Capsule, new Vector3(-0.078f * w, 0.10f * h, 0.102f), new Vector3(0.052f, 0.11f * h, 0.028f), coatMat, new Vector3(-6f, 0f, -18f));
+            AddShape(chest, "LapelR", PrimitiveType.Capsule, new Vector3(0.078f * w, 0.10f * h, 0.102f), new Vector3(0.052f, 0.11f * h, 0.028f), coatMat, new Vector3(-6f, 0f, 18f));
 
             if (isLongCoat)
             {
-                AddMesh(pelvis, "CoatSkirt", PrimitiveType.Cube, new Vector3(0f, -0.14f * h, -0.01f), new Vector3(0.38f * w, 0.34f * h, 0.23f), coatMat);
+                AddShape(pelvis, "CoatTailRounded", PrimitiveType.Capsule, new Vector3(0f, -0.14f * h, -0.008f), new Vector3(0.35f * w, 0.22f * h, 0.235f), coatMat);
             }
 
             if (def.CoatSilhouette == CoatSilhouetteType.TrenchCoat)
             {
-                AddMesh(spine, "Belt", PrimitiveType.Cube, new Vector3(0f, 0.04f, 0f), new Vector3(0.37f * w, 0.05f, 0.23f), innerMat);
-                AddMesh(spine, "Buckle", PrimitiveType.Cube, new Vector3(0f, 0.04f, 0.12f), new Vector3(0.055f, 0.055f, 0.02f), brassMat);
-            }
-            else if (def.CoatSilhouette == CoatSilhouetteType.SuspendersShirt)
-            {
-                AddMesh(chest, "SuspL", PrimitiveType.Cube, new Vector3(-0.10f * w, 0.04f, 0.112f), new Vector3(0.028f, 0.28f * h, 0.015f), darkTrouserMat);
-                AddMesh(chest, "SuspR", PrimitiveType.Cube, new Vector3(0.10f * w, 0.04f, 0.112f), new Vector3(0.028f, 0.28f * h, 0.015f), darkTrouserMat);
+                AddShape(spine, "TrenchBelt", PrimitiveType.Cylinder, new Vector3(0f, 0.04f, 0f), new Vector3(0.325f * w, 0.024f, 0.225f), innerMat);
+                AddShape(spine, "BeltBuckle", PrimitiveType.Cube, new Vector3(0f, 0.04f, 0.112f), new Vector3(0.045f, 0.048f, 0.016f), brassMat);
             }
 
-            AddMesh(chest, "DetectiveBadge", PrimitiveType.Cube, new Vector3(-0.12f * w, 0.08f * h, 0.116f), new Vector3(0.04f, 0.05f, 0.01f), brassMat);
+            AddShape(chest, "DetectiveBadge", PrimitiveType.Cylinder, new Vector3(-0.11f * w, 0.08f * h, 0.112f), new Vector3(0.036f, 0.006f, 0.044f), brassMat, new Vector3(90f, 0f, 0f));
 
-            // Kollar ve Eller (Omuz -> Önkol/Dirsek -> El)
-            leftShoulder = CreateJoint(chest, "LeftShoulder", new Vector3(-0.24f * w, 0.15f * h, 0f));
-            AddMesh(leftShoulder, "LeftUpperArm", PrimitiveType.Capsule, new Vector3(0f, -0.14f * h, 0f), new Vector3(0.105f, 0.16f * h, 0.105f), coatMat);
-            leftForearm = CreateJoint(leftShoulder, "LeftElbow", new Vector3(0f, -0.28f * h, 0f));
-            AddMesh(leftForearm, "LeftLowerArm", PrimitiveType.Capsule, new Vector3(0f, -0.13f * h, 0f), new Vector3(0.092f, 0.145f * h, 0.092f), coatMat);
-            leftHand = CreateJoint(leftForearm, "LeftWrist", new Vector3(0f, -0.26f * h, 0f));
-            AddMesh(leftHand, "LeftPalm", PrimitiveType.Cube, new Vector3(0f, -0.04f, 0.01f), new Vector3(0.055f, 0.085f, 0.075f), skinMat);
+            // Kollar, Yuvarlak Dirsekler ve Başparmaklı Eller
+            leftShoulder = CreateJoint(chest, "LeftShoulder", new Vector3(-0.215f * w, 0.145f * h, 0f));
+            AddShape(leftShoulder, "LeftDeltoid", PrimitiveType.Sphere, Vector3.zero, new Vector3(0.115f, 0.125f, 0.115f), coatMat);
+            AddShape(leftShoulder, "LeftUpperArm", PrimitiveType.Capsule, new Vector3(0f, -0.135f * h, 0f), new Vector3(0.102f, 0.155f * h, 0.102f), coatMat);
+            leftForearm = CreateJoint(leftShoulder, "LeftElbow", new Vector3(0f, -0.27f * h, 0f));
+            AddShape(leftForearm, "LeftLowerArm", PrimitiveType.Capsule, new Vector3(0f, -0.125f * h, 0f), new Vector3(0.088f, 0.14f * h, 0.088f), coatMat);
+            leftHand = CreateJoint(leftForearm, "LeftWrist", new Vector3(0f, -0.25f * h, 0f));
+            AddShape(leftHand, "LeftPalm", PrimitiveType.Sphere, new Vector3(0f, -0.045f, 0.008f), new Vector3(0.048f, 0.095f, 0.072f), skinMat);
+            AddShape(leftHand, "LeftThumb", PrimitiveType.Capsule, new Vector3(0.015f, -0.035f, 0.038f), new Vector3(0.020f, 0.026f, 0.020f), skinMat, new Vector3(-35f, 0f, 0f));
 
-            rightShoulder = CreateJoint(chest, "RightShoulder", new Vector3(0.24f * w, 0.15f * h, 0f));
-            AddMesh(rightShoulder, "RightUpperArm", PrimitiveType.Capsule, new Vector3(0f, -0.14f * h, 0f), new Vector3(0.105f, 0.16f * h, 0.105f), coatMat);
-            rightForearm = CreateJoint(rightShoulder, "RightElbow", new Vector3(0f, -0.28f * h, 0f));
-            AddMesh(rightForearm, "RightLowerArm", PrimitiveType.Capsule, new Vector3(0f, -0.13f * h, 0f), new Vector3(0.092f, 0.145f * h, 0.092f), coatMat);
-            rightHand = CreateJoint(rightForearm, "RightWrist", new Vector3(0f, -0.26f * h, 0f));
-            AddMesh(rightHand, "RightPalm", PrimitiveType.Cube, new Vector3(0f, -0.04f, 0.01f), new Vector3(0.055f, 0.085f, 0.075f), skinMat);
+            rightShoulder = CreateJoint(chest, "RightShoulder", new Vector3(0.215f * w, 0.145f * h, 0f));
+            AddShape(rightShoulder, "RightDeltoid", PrimitiveType.Sphere, Vector3.zero, new Vector3(0.115f, 0.125f, 0.115f), coatMat);
+            AddShape(rightShoulder, "RightUpperArm", PrimitiveType.Capsule, new Vector3(0f, -0.135f * h, 0f), new Vector3(0.102f, 0.155f * h, 0.102f), coatMat);
+            rightForearm = CreateJoint(rightShoulder, "RightElbow", new Vector3(0f, -0.27f * h, 0f));
+            AddShape(rightForearm, "RightLowerArm", PrimitiveType.Capsule, new Vector3(0f, -0.125f * h, 0f), new Vector3(0.088f, 0.14f * h, 0.088f), coatMat);
+            rightHand = CreateJoint(rightForearm, "RightWrist", new Vector3(0f, -0.25f * h, 0f));
+            AddShape(rightHand, "RightPalm", PrimitiveType.Sphere, new Vector3(0f, -0.045f, 0.008f), new Vector3(0.048f, 0.095f, 0.072f), skinMat);
+            AddShape(rightHand, "RightThumb", PrimitiveType.Capsule, new Vector3(-0.015f, -0.035f, 0.038f), new Vector3(0.020f, 0.026f, 0.020f), skinMat, new Vector3(-35f, 0f, 0f));
 
-            // Sağ elde tutulan belge kâğıdı soketi (diğer oyuncuların dışarıdan doğru el pozunda gördüğü kâğıt)
-            rightHandPaperSocket = CreateJoint(rightHand, "RightHandPaperSocket", new Vector3(-0.08f, -0.06f, 0.10f));
-            heldPaperProxy = AddMesh(rightHandPaperSocket, "HeldDocumentSheet", PrimitiveType.Cube, Vector3.zero, new Vector3(0.21f, 0.006f, 0.29f), paperMat, new Vector3(12f, 0f, 8f));
-            heldPaperRenderer = heldPaperProxy.GetComponent<Renderer>();
-            AddMesh(heldPaperProxy.transform, "DocHeaderBand", PrimitiveType.Cube, new Vector3(0f, 0.65f, 0.34f), new Vector3(0.82f, 0.25f, 0.12f), MakeMat(ColorPalette.PalePetrol, 0.1f));
-            heldPaperProxy.SetActive(false);
+            CreateHeldPaperSocketOnHand(rightHand);
 
-            // Boyun, Kafa, Yüz Hatları ve Saç
-            AddMesh(neck, "NeckMesh", PrimitiveType.Cylinder, new Vector3(0f, 0.04f * h, 0f), new Vector3(0.095f, 0.055f * h, 0.095f), skinMat);
-            AddMesh(head, "Cranium", PrimitiveType.Sphere, new Vector3(0f, 0.08f, 0f), new Vector3(0.205f, 0.245f, 0.215f), skinMat);
-            AddMesh(head, "Jaw", PrimitiveType.Cube, new Vector3(0f, 0.02f, 0.025f), new Vector3(0.135f, 0.10f, 0.13f), skinMat);
-            AddMesh(head, "Nose", PrimitiveType.Cube, new Vector3(0f, 0.072f, 0.108f), new Vector3(0.024f, 0.042f, 0.028f), skinMat, new Vector3(-12f, 0f, 0f));
-            AddMesh(head, "EyeL", PrimitiveType.Sphere, new Vector3(-0.042f, 0.092f, 0.096f), new Vector3(0.022f, 0.018f, 0.015f), eyeMat);
-            AddMesh(head, "EyeR", PrimitiveType.Sphere, new Vector3(0.042f, 0.092f, 0.096f), new Vector3(0.022f, 0.018f, 0.015f), eyeMat);
-            AddMesh(head, "BrowL", PrimitiveType.Cube, new Vector3(-0.042f, 0.108f, 0.098f), new Vector3(0.036f, 0.008f, 0.014f), hairMat);
-            AddMesh(head, "BrowR", PrimitiveType.Cube, new Vector3(0.042f, 0.108f, 0.098f), new Vector3(0.036f, 0.008f, 0.014f), hairMat);
+            // Doğal Boyun, Anatomik Baş/Çene Ovali, Kulaklar ve Yüz Hatları
+            AddShape(neck, "NeckCylinder", PrimitiveType.Capsule, new Vector3(0f, 0.045f * h, -0.005f), new Vector3(0.096f, 0.075f * h, 0.098f), skinMat);
+            AddShape(head, "CraniumOval", PrimitiveType.Sphere, new Vector3(0f, 0.092f, -0.005f), new Vector3(0.188f, 0.228f, 0.208f), skinMat);
+            AddShape(head, "JawCheekOval", PrimitiveType.Sphere, new Vector3(0f, 0.038f, 0.018f), new Vector3(0.152f, 0.135f, 0.165f), skinMat);
+            AddShape(head, "EarL", PrimitiveType.Sphere, new Vector3(-0.094f, 0.078f, -0.005f), new Vector3(0.022f, 0.048f, 0.032f), skinMat);
+            AddShape(head, "EarR", PrimitiveType.Sphere, new Vector3(0.094f, 0.078f, -0.005f), new Vector3(0.022f, 0.048f, 0.032f), skinMat);
 
+            AddShape(head, "NoseBridge", PrimitiveType.Capsule, new Vector3(0f, 0.076f, 0.098f), new Vector3(0.022f, 0.026f, 0.028f), skinMat, new Vector3(-18f, 0f, 0f));
+            AddShape(head, "Lips", PrimitiveType.Capsule, new Vector3(0f, 0.036f, 0.094f), new Vector3(0.014f, 0.024f, 0.016f), lipMat, new Vector3(0f, 0f, 90f));
+
+            // Göz akı + göz bebeği + kaşlar
+            AddShape(head, "ScleraL", PrimitiveType.Sphere, new Vector3(-0.038f, 0.094f, 0.088f), new Vector3(0.026f, 0.018f, 0.016f), scleraMat);
+            AddShape(head, "ScleraR", PrimitiveType.Sphere, new Vector3(0.038f, 0.094f, 0.088f), new Vector3(0.026f, 0.018f, 0.016f), scleraMat);
+            AddShape(head, "IrisL", PrimitiveType.Sphere, new Vector3(-0.038f, 0.094f, 0.095f), new Vector3(0.013f, 0.013f, 0.008f), irisMat);
+            AddShape(head, "IrisR", PrimitiveType.Sphere, new Vector3(0.038f, 0.094f, 0.095f), new Vector3(0.013f, 0.013f, 0.008f), irisMat);
+            AddShape(head, "BrowL", PrimitiveType.Capsule, new Vector3(-0.039f, 0.112f, 0.090f), new Vector3(0.010f, 0.020f, 0.012f), hairMat, new Vector3(0f, 0f, 84f));
+            AddShape(head, "BrowR", PrimitiveType.Capsule, new Vector3(0.039f, 0.112f, 0.090f), new Vector3(0.010f, 0.020f, 0.012f), hairMat, new Vector3(0f, 0f, 96f));
+
+            // Organik Saç Katmanları
             if (def.HairSilhouette != HairSilhouetteType.Bald)
             {
-                AddMesh(head, "HairCap", PrimitiveType.Sphere, new Vector3(0f, 0.125f, -0.015f), new Vector3(0.218f, 0.185f, 0.225f), hairMat);
+                AddShape(head, "HairCrown", PrimitiveType.Sphere, new Vector3(0f, 0.122f, -0.016f), new Vector3(0.198f, 0.182f, 0.215f), hairMat);
+                AddShape(head, "HairSideL", PrimitiveType.Sphere, new Vector3(-0.078f, 0.105f, 0.005f), new Vector3(0.055f, 0.12f, 0.14f), hairMat);
+                AddShape(head, "HairSideR", PrimitiveType.Sphere, new Vector3(0.078f, 0.105f, 0.005f), new Vector3(0.055f, 0.12f, 0.14f), hairMat);
+
                 if (def.HairSilhouette == HairSilhouetteType.HighBun)
                 {
-                    AddMesh(head, "Bun", PrimitiveType.Sphere, new Vector3(0f, 0.23f, -0.065f), new Vector3(0.095f, 0.095f, 0.095f), hairMat);
+                    AddShape(head, "HairBun", PrimitiveType.Sphere, new Vector3(0f, 0.225f, -0.068f), new Vector3(0.092f, 0.092f, 0.092f), hairMat);
                 }
                 else if (def.HairSilhouette == HairSilhouetteType.LongStraight || def.HairSilhouette == HairSilhouetteType.Braided)
                 {
-                    AddMesh(head, "LongHairBack", PrimitiveType.Cube, new Vector3(0f, 0.00f, -0.085f), new Vector3(0.185f, 0.25f, 0.075f), hairMat);
+                    AddShape(head, "LongHairBack", PrimitiveType.Capsule, new Vector3(0f, 0.01f, -0.078f), new Vector3(0.165f, 0.155f, 0.085f), hairMat);
                 }
                 else if (def.HairSilhouette == HairSilhouetteType.CurlyMedium || def.HairSilhouette == HairSilhouetteType.WavyMedium)
                 {
-                    AddMesh(head, "HairSides", PrimitiveType.Sphere, new Vector3(0f, 0.105f, -0.03f), new Vector3(0.25f, 0.21f, 0.235f), hairMat);
+                    AddShape(head, "HairCurlsL", PrimitiveType.Sphere, new Vector3(-0.092f, 0.088f, -0.015f), new Vector3(0.075f, 0.145f, 0.145f), hairMat);
+                    AddShape(head, "HairCurlsR", PrimitiveType.Sphere, new Vector3(0.092f, 0.088f, -0.015f), new Vector3(0.075f, 0.145f, 0.145f), hairMat);
                 }
             }
 
             if (def.WearsGlasses)
             {
-                AddMesh(head, "FrameL", PrimitiveType.Cube, new Vector3(-0.044f, 0.092f, 0.106f), new Vector3(0.052f, 0.030f, 0.012f), shoeMat);
-                AddMesh(head, "FrameR", PrimitiveType.Cube, new Vector3(0.044f, 0.092f, 0.106f), new Vector3(0.052f, 0.030f, 0.012f), shoeMat);
-                AddMesh(head, "Bridge", PrimitiveType.Cube, new Vector3(0f, 0.096f, 0.107f), new Vector3(0.032f, 0.008f, 0.012f), brassMat);
+                AddShape(head, "FrameL", PrimitiveType.Cylinder, new Vector3(-0.039f, 0.094f, 0.098f), new Vector3(0.038f, 0.004f, 0.032f), shoeMat, new Vector3(90f, 0f, 0f));
+                AddShape(head, "FrameR", PrimitiveType.Cylinder, new Vector3(0.039f, 0.094f, 0.098f), new Vector3(0.038f, 0.004f, 0.032f), shoeMat, new Vector3(90f, 0f, 0f));
+                AddShape(head, "Bridge", PrimitiveType.Cube, new Vector3(0f, 0.097f, 0.099f), new Vector3(0.024f, 0.006f, 0.008f), brassMat);
             }
 
             if (def.HasBeard)
             {
-                AddMesh(head, "Beard", PrimitiveType.Cube, new Vector3(0f, 0.008f, 0.058f), new Vector3(0.138f, 0.092f, 0.115f), hairMat);
+                AddShape(head, "RoundedBeard", PrimitiveType.Sphere, new Vector3(0f, 0.024f, 0.044f), new Vector3(0.148f, 0.105f, 0.138f), hairMat);
             }
             else if (def.HasMustache)
             {
-                AddMesh(head, "Mustache", PrimitiveType.Cube, new Vector3(0f, 0.042f, 0.104f), new Vector3(0.075f, 0.020f, 0.022f), hairMat);
+                AddShape(head, "Mustache", PrimitiveType.Capsule, new Vector3(0f, 0.050f, 0.096f), new Vector3(0.016f, 0.034f, 0.018f), hairMat, new Vector3(0f, 0f, 90f));
             }
+        }
+
+        private void CreateHeldPaperSocketOnHand(Transform handParent)
+        {
+            Shader shader = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard") ?? Shader.Find("Sprites/Default");
+            Material paperMat = new Material(shader) { color = ColorPalette.OffWhite };
+            if (paperMat.HasProperty("_BaseColor")) paperMat.SetColor("_BaseColor", ColorPalette.OffWhite);
+            if (paperMat.HasProperty("_Smoothness")) paperMat.SetFloat("_Smoothness", 0.10f);
+
+            Material bandMat = new Material(shader) { color = ColorPalette.PalePetrol };
+            if (bandMat.HasProperty("_BaseColor")) bandMat.SetColor("_BaseColor", ColorPalette.PalePetrol);
+
+            GameObject sock = new GameObject("RightHandPaperSocket");
+            sock.transform.SetParent(handParent, false);
+            sock.transform.localPosition = new Vector3(-0.08f, -0.06f, 0.10f);
+            rightHandPaperSocket = sock.transform;
+
+            heldPaperProxy = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            heldPaperProxy.name = "HeldDocumentSheet";
+            heldPaperProxy.transform.SetParent(rightHandPaperSocket, false);
+            heldPaperProxy.transform.localScale = new Vector3(0.21f, 0.006f, 0.29f);
+            heldPaperProxy.transform.localRotation = Quaternion.Euler(12f, 0f, 8f);
+            Collider c = heldPaperProxy.GetComponent<Collider>();
+            if (c != null) Destroy(c);
+            heldPaperRenderer = heldPaperProxy.GetComponent<Renderer>();
+            if (heldPaperRenderer != null) heldPaperRenderer.sharedMaterial = paperMat;
+
+            GameObject band = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            band.name = "DocHeaderBand";
+            band.transform.SetParent(heldPaperProxy.transform, false);
+            band.transform.localPosition = new Vector3(0f, 0.65f, 0.34f);
+            band.transform.localScale = new Vector3(0.82f, 0.25f, 0.12f);
+            Collider bc = band.GetComponent<Collider>();
+            if (bc != null) Destroy(bc);
+            Renderer br = band.GetComponent<Renderer>();
+            if (br != null) br.sharedMaterial = bandMat;
+
+            heldPaperProxy.SetActive(false);
         }
 
         public void SetAnimState(DetectiveAnimState newState)
@@ -303,13 +430,10 @@ namespace VakaOdasi.Player
 
         private void Update()
         {
-            if (pelvis == null) return;
-
             float dt = Time.deltaTime;
             animClock += dt;
             stateTimer += dt;
 
-            // Geçiş durumlarını otomatik tamamla
             if (currentState == DetectiveAnimState.PickUp)
             {
                 ApplyHeldPaperState();
@@ -332,16 +456,24 @@ namespace VakaOdasi.Player
                 }
             }
 
-            // Hedef eklem açıları
+            // Eğer harici FBX kendi RuntimeAnimatorController'ına sahipse parametrelerini sür;
+            // AnimatorController atanmamış bir T-pose FBX ise aşağıdaki prosedürel iskelet sürüşü onu da canlı oynatır!
+            if (usingExternalHumanoidModel && externalHumanoidAnimator != null && externalHumanoidAnimator.runtimeAnimatorController != null)
+            {
+                return;
+            }
+
+            if (pelvis == null) return;
+
             Vector3 targetPelvisPos = new Vector3(0f, 0.92f * heightScale, 0f);
             Quaternion targetSpineRot = Quaternion.identity;
             Quaternion targetChestRot = Quaternion.identity;
             Quaternion targetHeadRot = Quaternion.identity;
 
-            Quaternion targetLShoulder = Quaternion.Euler(0f, 0f, 4f);
-            Quaternion targetLForearm = Quaternion.Euler(-8f, 0f, 0f);
-            Quaternion targetRShoulder = Quaternion.Euler(0f, 0f, -4f);
-            Quaternion targetRForearm = Quaternion.Euler(-8f, 0f, 0f);
+            Quaternion targetLShoulder = Quaternion.Euler(0f, 0f, 5f);
+            Quaternion targetLForearm = Quaternion.Euler(-10f, 0f, 0f);
+            Quaternion targetRShoulder = Quaternion.Euler(0f, 0f, -5f);
+            Quaternion targetRForearm = Quaternion.Euler(-10f, 0f, 0f);
 
             Quaternion targetLHip = Quaternion.identity;
             Quaternion targetLCalf = Quaternion.identity;
@@ -375,9 +507,9 @@ namespace VakaOdasi.Player
                     targetRHip = Quaternion.Euler(opp * 28f, 0f, 0f);
                     targetRCalf = Quaternion.Euler(Mathf.Max(0f, -opp * 36f), 0f, 0f);
 
-                    targetLShoulder = Quaternion.Euler(opp * 22f, 0f, 4f);
+                    targetLShoulder = Quaternion.Euler(opp * 22f, 0f, 5f);
                     targetLForearm = Quaternion.Euler(-14f - Mathf.Max(0f, -opp * 16f), 0f, 0f);
-                    targetRShoulder = Quaternion.Euler(swing * 22f, 0f, -4f);
+                    targetRShoulder = Quaternion.Euler(swing * 22f, 0f, -5f);
                     targetRForearm = Quaternion.Euler(-14f - Mathf.Max(0f, -swing * 16f), 0f, 0f);
                     break;
                 }
@@ -387,7 +519,7 @@ namespace VakaOdasi.Player
                     float reach = Mathf.Sin(Mathf.Clamp01(stateTimer / 0.52f) * Mathf.PI);
                     targetSpineRot = Quaternion.Euler(18f * reach, 0f, 0f);
                     targetHeadRot = Quaternion.Euler(16f * reach, -6f * reach, 0f);
-                    targetRShoulder = Quaternion.Euler(-58f * reach, -10f * reach, -4f);
+                    targetRShoulder = Quaternion.Euler(-58f * reach, -10f * reach, -5f);
                     targetRForearm = Quaternion.Euler(-24f * reach, 0f, 0f);
                     break;
                 }
@@ -409,7 +541,6 @@ namespace VakaOdasi.Player
                     targetSpineRot = Quaternion.Euler(4f, 0f, 0f);
                     targetHeadRot = Quaternion.Euler(20f + subtle * 1.2f, Mathf.Sin(animClock * 0.8f) * 3f, 0f);
 
-                    // İki el göğüs/yüz hizasında belgeyi okuma açısında tutar
                     targetRShoulder = Quaternion.Euler(-48f, -22f, -6f);
                     targetRForearm = Quaternion.Euler(-56f, -18f, 12f);
                     targetLShoulder = Quaternion.Euler(-44f, 20f, 6f);
@@ -425,7 +556,7 @@ namespace VakaOdasi.Player
                     float reach = Mathf.Sin(Mathf.Clamp01(stateTimer / 0.45f) * Mathf.PI);
                     targetSpineRot = Quaternion.Euler(15f * reach, 0f, 0f);
                     targetHeadRot = Quaternion.Euler(14f * reach, 0f, 0f);
-                    targetRShoulder = Quaternion.Euler(-52f * reach, -8f * reach, -4f);
+                    targetRShoulder = Quaternion.Euler(-52f * reach, -8f * reach, -5f);
                     targetRForearm = Quaternion.Euler(-22f * reach, 0f, 0f);
                     break;
                 }
@@ -446,20 +577,23 @@ namespace VakaOdasi.Player
             }
 
             float k = Mathf.Clamp01(dt * blendSpeed);
-            pelvis.localPosition = Vector3.Lerp(pelvis.localPosition, targetPelvisPos, k);
-            spine.localRotation = Quaternion.Slerp(spine.localRotation, targetSpineRot, k);
-            chest.localRotation = Quaternion.Slerp(chest.localRotation, targetChestRot, k);
-            head.localRotation = Quaternion.Slerp(head.localRotation, targetHeadRot, k);
+            if (!usingExternalHumanoidModel)
+            {
+                pelvis.localPosition = Vector3.Lerp(pelvis.localPosition, targetPelvisPos, k);
+            }
+            if (spine != null) spine.localRotation = Quaternion.Slerp(spine.localRotation, targetSpineRot, k);
+            if (chest != null && chest != spine) chest.localRotation = Quaternion.Slerp(chest.localRotation, targetChestRot, k);
+            if (head != null) head.localRotation = Quaternion.Slerp(head.localRotation, targetHeadRot, k);
 
-            leftShoulder.localRotation = Quaternion.Slerp(leftShoulder.localRotation, targetLShoulder, k);
-            leftForearm.localRotation = Quaternion.Slerp(leftForearm.localRotation, targetLForearm, k);
-            rightShoulder.localRotation = Quaternion.Slerp(rightShoulder.localRotation, targetRShoulder, k);
-            rightForearm.localRotation = Quaternion.Slerp(rightForearm.localRotation, targetRForearm, k);
+            if (leftShoulder != null) leftShoulder.localRotation = Quaternion.Slerp(leftShoulder.localRotation, targetLShoulder, k);
+            if (leftForearm != null) leftForearm.localRotation = Quaternion.Slerp(leftForearm.localRotation, targetLForearm, k);
+            if (rightShoulder != null) rightShoulder.localRotation = Quaternion.Slerp(rightShoulder.localRotation, targetRShoulder, k);
+            if (rightForearm != null) rightForearm.localRotation = Quaternion.Slerp(rightForearm.localRotation, targetRForearm, k);
 
-            leftHip.localRotation = Quaternion.Slerp(leftHip.localRotation, targetLHip, k);
-            leftCalf.localRotation = Quaternion.Slerp(leftCalf.localRotation, targetLCalf, k);
-            rightHip.localRotation = Quaternion.Slerp(rightHip.localRotation, targetRHip, k);
-            rightCalf.localRotation = Quaternion.Slerp(rightCalf.localRotation, targetRCalf, k);
+            if (leftHip != null) leftHip.localRotation = Quaternion.Slerp(leftHip.localRotation, targetLHip, k);
+            if (leftCalf != null) leftCalf.localRotation = Quaternion.Slerp(leftCalf.localRotation, targetLCalf, k);
+            if (rightHip != null) rightHip.localRotation = Quaternion.Slerp(rightHip.localRotation, targetRHip, k);
+            if (rightCalf != null) rightCalf.localRotation = Quaternion.Slerp(rightCalf.localRotation, targetRCalf, k);
 
             if (rightHandPaperSocket != null)
             {

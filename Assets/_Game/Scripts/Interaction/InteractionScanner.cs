@@ -6,13 +6,15 @@ namespace VakaOdasi.Interaction
     public sealed class InteractionScanner : MonoBehaviour
     {
         [SerializeField] private Camera scanCamera;
-        [SerializeField] private float maxScanDistance = 3.2f;
-        [SerializeField] private float sphereCastRadius = 0.14f;
+        [SerializeField] private float maxScanDistance = 3.5f;
+        [SerializeField] private float sphereCastRadius = 0.18f;
         [SerializeField] private LayerMask interactableMask = ~0;
         [SerializeField] private LayerMask occlusionMask = ~0;
+        [SerializeField] private float stickyHoldSeconds = 0.32f;
 
-        private readonly RaycastHit[] hitBuffer = new RaycastHit[16];
+        private readonly RaycastHit[] hitBuffer = new RaycastHit[24];
         private IInteractable currentTarget;
+        private float loseTargetTimer;
 
         public IInteractable CurrentTarget => currentTarget;
         public bool IsScanningEnabled { get; set; } = true;
@@ -27,20 +29,61 @@ namespace VakaOdasi.Interaction
         {
             if (!IsScanningEnabled || scanCamera == null)
             {
-                SetCurrentTarget(null);
+                ForceSetCurrentTarget(null);
                 return;
             }
 
-            IInteractable best = FindBestTarget(scanCamera.transform.position, scanCamera.transform.forward);
-            SetCurrentTarget(best);
+            Vector3 origin = scanCamera.transform.position;
+            Vector3 forward = scanCamera.transform.forward;
+
+            IInteractable best = FindBestTarget(origin, forward);
+
+            if (best != null)
+            {
+                loseTargetTimer = stickyHoldSeconds;
+                ForceSetCurrentTarget(best);
+                return;
+            }
+
+            // Hedef titremesini (butonun kaybolup geri gelmesini) önleyen histerezis koruması
+            if (currentTarget != null && currentTarget.CanInteract)
+            {
+                Transform fp = currentTarget.FocusPoint;
+                if (fp != null)
+                {
+                    float dist = Vector3.Distance(origin, fp.position);
+                    float align = Vector3.Dot(forward.normalized, (fp.position - origin).normalized);
+                    if (dist <= currentTarget.MaxInteractDistance + 0.35f && align >= 0.48f && loseTargetTimer > 0f)
+                    {
+                        loseTargetTimer -= Time.unscaledDeltaTime;
+                        return;
+                    }
+                }
+            }
+
+            ForceSetCurrentTarget(null);
         }
 
         public IInteractable FindBestTarget(Vector3 origin, Vector3 forward)
         {
+            Vector3 fwd = forward.normalized;
+
+            // 1. Önce tam merkezden ince ışın (doğrudan bakılan nesneye yüksek öncelik)
+            IInteractable directCenter = null;
+            if (Physics.Raycast(origin, fwd, out RaycastHit centerHit, maxScanDistance, interactableMask, QueryTriggerInteraction.Collide))
+            {
+                IInteractable cand = centerHit.collider != null ? centerHit.collider.GetComponentInParent<IInteractable>() : null;
+                if (cand != null && cand.CanInteract && centerHit.distance <= cand.MaxInteractDistance)
+                {
+                    directCenter = cand;
+                }
+            }
+
+            // 2. Küçük objeler ve sandalye sırtlıkları/kolçakları için geniş SphereCast taraması
             int hitCount = Physics.SphereCastNonAlloc(
                 origin,
                 sphereCastRadius,
-                forward,
+                fwd,
                 hitBuffer,
                 maxScanDistance,
                 interactableMask,
@@ -58,19 +101,31 @@ namespace VakaOdasi.Interaction
                 if (candidate == null || !candidate.CanInteract) continue;
 
                 Transform focusPoint = candidate.FocusPoint != null ? candidate.FocusPoint : hit.collider.transform;
-                float distance = Vector3.Distance(origin, focusPoint.position);
+                // Çarpma noktası (hit.point) sıfır ise (başlangıçta içindeyse) focusPoint kullan
+                Vector3 samplePoint = hit.distance > 0.001f ? hit.point : focusPoint.position;
+
+                float distance = Mathf.Min(Vector3.Distance(origin, samplePoint), Vector3.Distance(origin, focusPoint.position));
                 if (distance > candidate.MaxInteractDistance) continue;
 
-                if (!HasClearLineOfSight(origin, focusPoint.position, hit.collider))
+                // Hem çarpılan yüzey noktasından hem odak noktasından görüş hattı kontrolü (masa altı sandalye minderinin masaya takılmasını önler)
+                bool losClear = HasClearLineOfSight(origin, samplePoint, hit.collider) ||
+                                HasClearLineOfSight(origin, focusPoint.position, hit.collider);
+                if (!losClear)
                 {
                     continue;
                 }
 
-                Vector3 dirToTarget = (focusPoint.position - origin).normalized;
-                float alignment = Vector3.Dot(forward.normalized, dirToTarget);
-                if (alignment < 0.72f) continue;
+                float alignHit = Vector3.Dot(fwd, (samplePoint - origin).normalized);
+                float alignFocus = Vector3.Dot(fwd, (focusPoint.position - origin).normalized);
+                float alignment = Mathf.Max(alignHit, alignFocus);
 
-                float score = candidate.FocusPriority * 10f + alignment * 5f - distance;
+                float minAlign = ReferenceEquals(candidate, currentTarget) ? 0.52f : 0.64f;
+                if (alignment < minAlign) continue;
+
+                float centerBonus = ReferenceEquals(candidate, directCenter) ? 12f : 0f;
+                float stickyBonus = ReferenceEquals(candidate, currentTarget) ? 2.5f : 0f;
+                float score = candidate.FocusPriority * 10f + centerBonus + stickyBonus + alignment * 6f - distance;
+
                 if (score > bestScore)
                 {
                     bestScore = score;
@@ -83,14 +138,18 @@ namespace VakaOdasi.Interaction
 
         public bool HasClearLineOfSight(Vector3 origin, Vector3 targetPoint, Collider targetCollider)
         {
-            if (Physics.Linecast(origin, targetPoint, out RaycastHit blockHit, occlusionMask, QueryTriggerInteraction.Ignore))
+            Vector3 dir = targetPoint - origin;
+            float dist = dir.magnitude;
+            if (dist <= 0.05f) return true;
+
+            // Hedef yüzeyin 2 cm önüne kadar kontrol et ki yüzeyin kendisi engel sayılmasın
+            if (Physics.Raycast(origin, dir / dist, out RaycastHit blockHit, Mathf.Max(0.02f, dist - 0.02f), occlusionMask, QueryTriggerInteraction.Ignore))
             {
                 if (blockHit.collider == targetCollider)
                 {
                     return true;
                 }
 
-                // Aynı interactable hiyerarşisindeki bir collider ise engel sayma
                 IInteractable hitInteractable = blockHit.collider.GetComponentInParent<IInteractable>();
                 IInteractable targetInteractable = targetCollider != null ? targetCollider.GetComponentInParent<IInteractable>() : null;
                 if (hitInteractable != null && hitInteractable == targetInteractable)
@@ -112,7 +171,7 @@ namespace VakaOdasi.Interaction
             }
         }
 
-        private void SetCurrentTarget(IInteractable next)
+        private void ForceSetCurrentTarget(IInteractable next)
         {
             if (ReferenceEquals(currentTarget, next))
             {
@@ -125,10 +184,10 @@ namespace VakaOdasi.Interaction
             }
 
             currentTarget = next;
-
             if (currentTarget != null)
             {
                 currentTarget.SetHighlighted(true);
+                loseTargetTimer = stickyHoldSeconds;
             }
 
             OnTargetChanged?.Invoke(currentTarget);
