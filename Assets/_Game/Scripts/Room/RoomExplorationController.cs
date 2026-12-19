@@ -65,7 +65,7 @@ namespace VakaOdasi.Room
 
         private void Start()
         {
-            if (compositionRoot == null) compositionRoot = FindFirstObjectByType<AppCompositionRoot>();
+            if (compositionRoot == null) compositionRoot = FindAnyObjectByType<AppCompositionRoot>();
             if (compositionRoot != null) compositionRoot.InitializeIfNeeded();
 
             if (interactionScanner != null)

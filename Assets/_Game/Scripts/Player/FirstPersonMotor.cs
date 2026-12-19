@@ -62,7 +62,7 @@ namespace VakaOdasi.Player
         {
             if (compositionRoot == null)
             {
-                compositionRoot = FindFirstObjectByType<AppCompositionRoot>();
+                compositionRoot = FindAnyObjectByType<AppCompositionRoot>();
             }
 
             if (compositionRoot != null)

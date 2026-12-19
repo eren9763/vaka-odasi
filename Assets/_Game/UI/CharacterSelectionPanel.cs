@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
 using VakaOdasi.Data;
@@ -12,9 +11,9 @@ namespace VakaOdasi.UI
     {
         private GameObject rootPanel;
         private RawImage preview3DImage;
-        private TextMeshProUGUI selectedNameText;
-        private TextMeshProUGUI selectedArchetypeText;
-        private TextMeshProUGUI previewQualityBadge;
+        private UiLabel selectedNameText;
+        private UiLabel selectedArchetypeText;
+        private UiLabel previewQualityBadge;
         private Button confirmButton;
         private Transform gridContainer;
 
@@ -24,7 +23,7 @@ namespace VakaOdasi.UI
         private string pendingCharacterId;
         private readonly Dictionary<string, string> reservedByNickname = new Dictionary<string, string>();
         private readonly Dictionary<string, Button> portraitButtons = new Dictionary<string, Button>();
-        private readonly Dictionary<string, TextMeshProUGUI> portraitStatusLabels = new Dictionary<string, TextMeshProUGUI>();
+        private readonly Dictionary<string, UiLabel> portraitStatusLabels = new Dictionary<string, UiLabel>();
         private readonly Dictionary<string, Image> portraitBorders = new Dictionary<string, Image>();
 
         public bool IsOpen => rootPanel != null && rootPanel.activeSelf;
@@ -39,9 +38,8 @@ namespace VakaOdasi.UI
             RectTransform rt = UiFactory.CreatePanel(parent, "CharacterSelectionPanel", ColorPalette.CharcoalPanel, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
             rootPanel = rt.gameObject;
 
-            // Üst başlık
             RectTransform header = UiFactory.CreatePanel(rt, "Header", ColorPalette.Charcoal, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, -86f), Vector2.zero);
-            TextMeshProUGUI title = UiFactory.CreateText(header, "Title", "KARAKTER SEÇİMİ · 12 DEDEKTİF", 28f, ColorPalette.OffWhite, TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
+            UiLabel title = UiFactory.CreateText(header, "Title", "KARAKTER SEÇİMİ · 12 DEDEKTİF", 28f, ColorPalette.OffWhite, UiTextAlign.MiddleLeft, true);
             title.rectTransform.anchorMin = Vector2.zero;
             title.rectTransform.anchorMax = Vector2.one;
             title.rectTransform.offsetMin = new Vector2(28f, 0f);
@@ -54,7 +52,6 @@ namespace VakaOdasi.UI
             backRt.sizeDelta = new Vector2(140f, 60f);
             backRt.anchoredPosition = new Vector2(-92f, 0f);
 
-            // Sol panel: Döndürülebilen 3D karakter önizlemesi
             RectTransform leftPane = UiFactory.CreatePanel(rt, "LeftPreviewPane", ColorPalette.Charcoal, new Vector2(0.02f, 0.04f), new Vector2(0.38f, 0.88f), Vector2.zero, Vector2.zero);
 
             GameObject previewGo = new GameObject("Preview3D", typeof(RectTransform), typeof(RawImage), typeof(PreviewTurntableDragArea));
@@ -72,19 +69,19 @@ namespace VakaOdasi.UI
                 previewGo.GetComponent<PreviewTurntableDragArea>().OnHorizontalDrag += dx => previewRig.RotateByDrag(dx);
             }
 
-            previewQualityBadge = UiFactory.CreateText(leftPane, "QualityBadge", "Geçici 3D Siluet · Döndürmek için sürükleyin", 17f, ColorPalette.Brass, TextAlignmentOptions.Center);
+            previewQualityBadge = UiFactory.CreateText(leftPane, "QualityBadge", "Geçici 3D Siluet · Döndürmek için sürükleyin", 17f, ColorPalette.Brass, UiTextAlign.Center);
             previewQualityBadge.rectTransform.anchorMin = new Vector2(0.05f, 0.91f);
             previewQualityBadge.rectTransform.anchorMax = new Vector2(0.95f, 0.98f);
             previewQualityBadge.rectTransform.offsetMin = Vector2.zero;
             previewQualityBadge.rectTransform.offsetMax = Vector2.zero;
 
-            selectedNameText = UiFactory.CreateText(leftPane, "CharName", "Selin Kaya", 28f, ColorPalette.OffWhite, TextAlignmentOptions.Center, FontStyles.Bold);
+            selectedNameText = UiFactory.CreateText(leftPane, "CharName", "Selin Kaya", 28f, ColorPalette.OffWhite, UiTextAlign.Center, true);
             selectedNameText.rectTransform.anchorMin = new Vector2(0.05f, 0.16f);
             selectedNameText.rectTransform.anchorMax = new Vector2(0.95f, 0.23f);
             selectedNameText.rectTransform.offsetMin = Vector2.zero;
             selectedNameText.rectTransform.offsetMax = Vector2.zero;
 
-            selectedArchetypeText = UiFactory.CreateText(leftPane, "CharArchetype", "Kısa saçlı · Trençkot (Oynanış avantajı yok)", 18f, ColorPalette.MutedOffWhite, TextAlignmentOptions.Center);
+            selectedArchetypeText = UiFactory.CreateText(leftPane, "CharArchetype", "Kısa saçlı · Trençkot (Oynanış avantajı yok)", 18f, ColorPalette.MutedOffWhite, UiTextAlign.Center);
             selectedArchetypeText.rectTransform.anchorMin = new Vector2(0.05f, 0.11f);
             selectedArchetypeText.rectTransform.anchorMax = new Vector2(0.95f, 0.16f);
             selectedArchetypeText.rectTransform.offsetMin = Vector2.zero;
@@ -97,7 +94,6 @@ namespace VakaOdasi.UI
             cRt.offsetMin = Vector2.zero;
             cRt.offsetMax = Vector2.zero;
 
-            // Sağ panel: 4x3 portre dizilimi (dar cihazlarda dikey kaydırma destekli)
             RectTransform rightPane = UiFactory.CreatePanel(rt, "RightGridPane", ColorPalette.Charcoal, new Vector2(0.40f, 0.04f), new Vector2(0.98f, 0.88f), Vector2.zero, Vector2.zero);
 
             GameObject scrollGo = new GameObject("ScrollView", typeof(RectTransform), typeof(ScrollRect), typeof(RectMask2D));
@@ -178,13 +174,13 @@ namespace VakaOdasi.UI
                     artImg.color = def.PrimaryGarmentColor;
                 }
 
-                TextMeshProUGUI nameLbl = UiFactory.CreateText(inner, "Name", def.DisplayName, 18f, ColorPalette.OffWhite, TextAlignmentOptions.Center, FontStyles.Bold);
+                UiLabel nameLbl = UiFactory.CreateText(inner, "Name", def.DisplayName, 18f, ColorPalette.OffWhite, UiTextAlign.Center, true);
                 nameLbl.rectTransform.anchorMin = new Vector2(0.04f, 0.14f);
                 nameLbl.rectTransform.anchorMax = new Vector2(0.96f, 0.27f);
                 nameLbl.rectTransform.offsetMin = Vector2.zero;
                 nameLbl.rectTransform.offsetMax = Vector2.zero;
 
-                TextMeshProUGUI statusLbl = UiFactory.CreateText(inner, "Status", "Uygun", 15f, ColorPalette.MutedOffWhite, TextAlignmentOptions.Center);
+                UiLabel statusLbl = UiFactory.CreateText(inner, "Status", "Uygun", 15f, ColorPalette.MutedOffWhite, UiTextAlign.Center);
                 statusLbl.rectTransform.anchorMin = new Vector2(0.04f, 0.02f);
                 statusLbl.rectTransform.anchorMax = new Vector2(0.96f, 0.14f);
                 statusLbl.rectTransform.offsetMin = Vector2.zero;
@@ -253,7 +249,7 @@ namespace VakaOdasi.UI
             if (confirmButton != null)
             {
                 confirmButton.interactable = !pendingIsReserved;
-                TextMeshProUGUI lbl = confirmButton.GetComponentInChildren<TextMeshProUGUI>();
+                UiLabel lbl = confirmButton.GetComponentInChildren<UiLabel>();
                 if (lbl != null)
                 {
                     lbl.text = pendingIsReserved
@@ -265,7 +261,7 @@ namespace VakaOdasi.UI
             foreach (var kv in portraitStatusLabels)
             {
                 string id = kv.Key;
-                TextMeshProUGUI lbl = kv.Value;
+                UiLabel lbl = kv.Value;
                 Image border = portraitBorders[id];
 
                 if (reservedByNickname.TryGetValue(id, out string owner))

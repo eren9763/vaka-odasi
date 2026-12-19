@@ -240,79 +240,37 @@ namespace VakaOdasi.Editor
         {
             try
             {
-                // 1. com.unity.ugui paketindeki TMP SDF shader'larını bul ve Always Included Shaders'a ekle
+                // Her durumda yerleşik uGUI ve URP shader'larını Always Included Shaders listesine ekle
+                AddShaderToAlwaysIncluded(Shader.Find("UI/Default"));
+                AddShaderToAlwaysIncluded(Shader.Find("Sprites/Default"));
+                AddShaderToAlwaysIncluded(Shader.Find("Universal Render Pipeline/Lit"));
+
+                // Unity 6'da yerleşik TMP Essential Resources paketini headless modda açmayı dene
+                var importerType = typeof(TMP_Settings).Assembly.GetType("TMPro.TMP_PackageResourceImporter");
+                if (importerType != null)
+                {
+                    var importMethod = importerType.GetMethod(
+                        "ImportResources",
+                        System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic);
+                    if (importMethod != null && importMethod.GetParameters().Length == 3)
+                    {
+                        importMethod.Invoke(null, new object[] { true, false, false });
+                        AssetDatabase.Refresh();
+                    }
+                }
+
+                // Eğer TMP shader'ları projede gerçekten açıldıysa Always Included Shaders'a ekle;
+                // açılmadıysa yarım/bozuk TMP Settings.asset oluşturma (UiFactory otomatik olarak yerleşik uGUI LegacyRuntime.ttf kullanır).
                 Shader mobileSdfShader = FindTmpShader("TMP_SDF-Mobile", "TextMeshPro/Mobile/Distance Field");
                 Shader fullSdfShader = FindTmpShader("TMP_SDF", "TextMeshPro/Distance Field");
-                Shader chosenShader = mobileSdfShader ?? fullSdfShader;
-
                 AddShaderToAlwaysIncluded(mobileSdfShader);
                 AddShaderToAlwaysIncluded(fullSdfShader);
 
-                // 2. Resources/VakaOdasiFallbackFont.asset oluştur (Türkçe dahil dinamik SDF atlası)
-                string fontAssetPath = "Assets/_Game/Resources/VakaOdasiFallbackFont.asset";
-                TMP_FontAsset fontAsset = AssetDatabase.LoadAssetAtPath<TMP_FontAsset>(fontAssetPath);
-
-                if (fontAsset == null)
-                {
-                    Font builtinFont = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-                    if (builtinFont != null)
-                    {
-                        fontAsset = TMP_FontAsset.CreateFontAsset(builtinFont);
-                        if (fontAsset != null)
-                        {
-                            fontAsset.name = "VakaOdasiFallbackFont";
-                            if (fontAsset.material != null && chosenShader != null && fontAsset.material.shader == null)
-                            {
-                                fontAsset.material.shader = chosenShader;
-                            }
-                            AssetDatabase.CreateAsset(fontAsset, fontAssetPath);
-                            if (fontAsset.atlasTexture != null)
-                            {
-                                AssetDatabase.AddObjectToAsset(fontAsset.atlasTexture, fontAsset);
-                            }
-                            if (fontAsset.material != null)
-                            {
-                                AssetDatabase.AddObjectToAsset(fontAsset.material, fontAsset);
-                            }
-                            EditorUtility.SetDirty(fontAsset);
-                        }
-                    }
-                }
-
-                // 3. Resources/TMP Settings.asset oluştur (TMP_Settings null ise WebGL'de ArgumentNullException: collection verir)
-                string tmpSettingsPath = "Assets/_Game/Resources/TMP Settings.asset";
-                TMP_Settings tmpSettings = AssetDatabase.LoadAssetAtPath<TMP_Settings>(tmpSettingsPath);
-                if (tmpSettings == null)
-                {
-                    tmpSettings = ScriptableObject.CreateInstance<TMP_Settings>();
-                    AssetDatabase.CreateAsset(tmpSettings, tmpSettingsPath);
-                }
-
-                if (tmpSettings != null)
-                {
-                    SerializedObject so = new SerializedObject(tmpSettings);
-                    SerializedProperty defFontProp = so.FindProperty("m_defaultFontAsset");
-                    if (defFontProp != null && fontAsset != null)
-                    {
-                        defFontProp.objectReferenceValue = fontAsset;
-                    }
-                    SerializedProperty fallbackListProp = so.FindProperty("m_fallbackFontAssets");
-                    if (fallbackListProp != null && fontAsset != null && fallbackListProp.arraySize == 0)
-                    {
-                        fallbackListProp.arraySize = 1;
-                        fallbackListProp.GetArrayElementAtIndex(0).objectReferenceValue = fontAsset;
-                    }
-                    SerializedProperty dynamicProp = so.FindProperty("m_EnableWordWrapping");
-                    if (dynamicProp != null) dynamicProp.boolValue = true;
-                    so.ApplyModifiedPropertiesWithoutUndo();
-                    EditorUtility.SetDirty(tmpSettings);
-                }
-
-                Debug.Log($"[Vaka Odasi] TMP ayarları ve fallback font hazırlandı. Shader={(chosenShader != null ? chosenShader.name : "NULL")}, Font={(fontAsset != null ? fontAsset.name : "NULL")}");
+                Debug.Log($"[Vaka Odasi] UI metin hazırlığı tamamlandı. TMP Shader={(mobileSdfShader != null ? mobileSdfShader.name : "Yok -> Yerleşik uGUI Text aktif")}");
             }
             catch (System.Exception ex)
             {
-                Debug.LogWarning($"[Vaka Odasi] Fallback TMP font üretiminde uyarı: {ex}");
+                Debug.LogWarning($"[Vaka Odasi] TMP hazırlık uyarısı (yerleşik uGUI Text kullanılacak): {ex.Message}");
             }
         }
 

@@ -1,5 +1,4 @@
 using System;
-using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
 using VakaOdasi.Data;
@@ -11,7 +10,7 @@ namespace VakaOdasi.UI
     {
         private GameObject rootPanel;
         private RawImage screenPreview;
-        private TextMeshProUGUI statusText;
+        private UiLabel statusText;
         private Button powerButton;
         private OfficeTvInteractable tvTarget;
 
@@ -24,7 +23,7 @@ namespace VakaOdasi.UI
             rootPanel = panelRt.gameObject;
 
             RectTransform header = UiFactory.CreatePanel(panelRt, "Header", ColorPalette.Charcoal, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, -86f), Vector2.zero);
-            TextMeshProUGUI title = UiFactory.CreateText(header, "Title", "BÜRO TELEVİZYONU · KALİBRASYON TEST MODU", 24f, ColorPalette.OffWhite, TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
+            UiLabel title = UiFactory.CreateText(header, "Title", "BÜRO TELEVİZYONU · KALİBRASYON TEST MODU", 24f, ColorPalette.OffWhite, UiTextAlign.MiddleLeft, true);
             title.rectTransform.anchorMin = Vector2.zero;
             title.rectTransform.anchorMax = Vector2.one;
             title.rectTransform.offsetMin = new Vector2(28f, 0f);
@@ -40,8 +39,7 @@ namespace VakaOdasi.UI
             imgRt.offsetMax = new Vector2(-10f, -10f);
             screenPreview = imgGo.GetComponent<RawImage>();
 
-            // Video yokken sahte zaman çizelgesi oynatılmaz; açık durum bildirimi gösterilir.
-            statusText = UiFactory.CreateText(panelRt, "StatusNote", "Aktif medya kaydı yok · Yerel kalibrasyon deseni gösteriliyor", 20f, ColorPalette.MutedOffWhite, TextAlignmentOptions.Center);
+            statusText = UiFactory.CreateText(panelRt, "StatusNote", "Aktif medya kaydı yok · Yerel kalibrasyon deseni gösteriliyor", 20f, ColorPalette.MutedOffWhite, UiTextAlign.Center);
             statusText.rectTransform.anchorMin = new Vector2(0.1f, 0.10f);
             statusText.rectTransform.anchorMax = new Vector2(0.9f, 0.16f);
             statusText.rectTransform.offsetMin = Vector2.zero;
@@ -101,7 +99,7 @@ namespace VakaOdasi.UI
 
             if (powerButton != null)
             {
-                TextMeshProUGUI lbl = powerButton.GetComponentInChildren<TextMeshProUGUI>();
+                UiLabel lbl = powerButton.GetComponentInChildren<UiLabel>();
                 if (lbl != null) lbl.text = on ? "TV'yi Kapat" : "TV'yi Aç";
             }
         }
