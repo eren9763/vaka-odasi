@@ -672,6 +672,11 @@ namespace VakaOdasi.Editor
             camDirector.ConfigureAnchors(mainCam, menuCamAnchor, camPivot.transform, corkCamAnchor, tvCamAnchor);
 
             FirstPersonMotor fpMotor = playerGo.AddComponent<FirstPersonMotor>();
+            fpMotor.ConfigureCameraPivot(camPivot.transform);
+            SerializedObject motorSo = new SerializedObject(fpMotor);
+            SerializedProperty pivotProp = motorSo.FindProperty("cameraPivot");
+            if (pivotProp != null) pivotProp.objectReferenceValue = camPivot.transform;
+            motorSo.ApplyModifiedPropertiesWithoutUndo();
             InteractionScanner scanner = systemsGo.AddComponent<InteractionScanner>();
             scanner.ConfigureCamera(mainCam);
 

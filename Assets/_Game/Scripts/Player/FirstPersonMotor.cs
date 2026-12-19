@@ -62,13 +62,35 @@ namespace VakaOdasi.Player
 
         public Transform CameraPivot => cameraPivot;
 
+        public void ConfigureCameraPivot(Transform pivot)
+        {
+            cameraPivot = pivot;
+        }
+
         private void Awake()
         {
             controller = GetComponent<CharacterController>();
-            if (cameraPivot == null)
+            ResolveCameraPivot();
+        }
+
+        private void ResolveCameraPivot()
+        {
+            if (cameraPivot != null && cameraPivot != transform)
             {
-                Camera childCam = GetComponentInChildren<Camera>();
-                cameraPivot = childCam != null ? childCam.transform : transform;
+                return;
+            }
+
+            Transform namedPivot = transform.Find("CameraPivot");
+            if (namedPivot != null)
+            {
+                cameraPivot = namedPivot;
+                return;
+            }
+
+            Camera childCam = GetComponentInChildren<Camera>();
+            if (childCam != null && childCam.transform != transform)
+            {
+                cameraPivot = childCam.transform;
             }
         }
 
@@ -263,6 +285,7 @@ namespace VakaOdasi.Player
         {
             if (lookDelta.sqrMagnitude < 0.000001f) return;
 
+            ResolveCameraPivot();
             transform.Rotate(Vector3.up, lookDelta.x, Space.World);
             pitch = Mathf.Clamp(pitch - lookDelta.y, minPitch, maxPitch);
             if (cameraPivot != null && cameraPivot != transform)

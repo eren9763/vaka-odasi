@@ -529,7 +529,7 @@ namespace VakaOdasi.UI
 
             UiFactory.CreatePanel(rt, "ReticleDot", new Color(0.937f, 0.906f, 0.835f, 0.65f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-4f, -4f), new Vector2(4f, 4f));
 
-            RectTransform topStrip = UiFactory.CreatePanel(rt, "TopStatusStrip", new Color(0.090f, 0.106f, 0.114f, 0.82f), new Vector2(0.28f, 1f), new Vector2(0.72f, 1f), new Vector2(0f, -68f), new Vector2(0f, -12f));
+            RectTransform topStrip = UiFactory.CreatePanel(rt, "TopStatusStrip", new Color(0.090f, 0.106f, 0.114f, 0.82f), new Vector2(0.20f, 1f), new Vector2(0.52f, 1f), new Vector2(0f, -68f), new Vector2(0f, -12f));
             HorizontalLayoutGroup tHlg = topStrip.gameObject.AddComponent<HorizontalLayoutGroup>();
             tHlg.padding = new RectOffset(20, 20, 6, 6);
             tHlg.spacing = 20f;
@@ -538,12 +538,12 @@ namespace VakaOdasi.UI
             hudClockLabel = UiFactory.CreateText(topStrip, "ClockLabel", compositionRoot.Services.SessionClock.DisplayLabel, 20f, ColorPalette.Brass, UiTextAlign.Center, true);
             hudTeamLabel = UiFactory.CreateText(topStrip, "TeamLabel", "Ekip: 1/6 · Yerel", 19f, ColorPalette.OffWhite, UiTextAlign.Center);
 
-            Button pauseBtn = UiFactory.CreateButton(rt, "PauseBtn", "Menü / Ayarlar", ColorPalette.CharcoalPanel, ColorPalette.OffWhite, () => OpenSettings(true), 68f, 20f);
+            Button pauseBtn = UiFactory.CreateButton(rt, "PauseBtn", "Menü / Ayarlar", ColorPalette.CharcoalPanel, ColorPalette.OffWhite, () => OpenSettings(true), 60f, 18f);
             RectTransform pauseRt = pauseBtn.GetComponent<RectTransform>();
             pauseRt.anchorMin = new Vector2(1f, 1f);
             pauseRt.anchorMax = new Vector2(1f, 1f);
-            pauseRt.sizeDelta = new Vector2(200f, 68f);
-            pauseRt.anchoredPosition = new Vector2(-118f, -50f);
+            pauseRt.sizeDelta = new Vector2(178f, 60f);
+            pauseRt.anchoredPosition = new Vector2(-142f, -44f);
 
             Button commBtn = UiFactory.CreateButton(rt, "CommToggleBtn", "İletişim: Çevrim dışı", ColorPalette.CharcoalPanel, ColorPalette.MutedOffWhite, ToggleCommDrawer, 64f, 18f);
             RectTransform commRt = commBtn.GetComponent<RectTransform>();
@@ -592,15 +592,15 @@ namespace VakaOdasi.UI
             RectTransform mlRt = hudMouseLockButton.GetComponent<RectTransform>();
             mlRt.anchorMin = new Vector2(1f, 1f);
             mlRt.anchorMax = new Vector2(1f, 1f);
-            mlRt.sizeDelta = new Vector2(180f, 60f);
-            mlRt.anchoredPosition = new Vector2(-324f, -50f);
+            mlRt.sizeDelta = new Vector2(174f, 60f);
+            mlRt.anchoredPosition = new Vector2(-328f, -44f);
 
             hudThirdPersonButton = UiFactory.CreateButton(rt, "ThirdPersonVerifyBtn", "Dış Görünüm (V)", ColorPalette.CharcoalPanel, ColorPalette.Brass, ToggleThirdPersonView, 60f, 17f);
             RectTransform tpRt = hudThirdPersonButton.GetComponent<RectTransform>();
             tpRt.anchorMin = new Vector2(1f, 1f);
             tpRt.anchorMax = new Vector2(1f, 1f);
-            tpRt.sizeDelta = new Vector2(185f, 60f);
-            tpRt.anchoredPosition = new Vector2(-516f, -50f);
+            tpRt.sizeDelta = new Vector2(178f, 60f);
+            tpRt.anchoredPosition = new Vector2(-514f, -44f);
 
             RectTransform skipBar = UiFactory.CreatePanel(rt, "SkipTransitionBar", Color.clear, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(-160f, 32f), new Vector2(160f, 108f));
             UiFactory.CreateButton(skipBar, "SkipBtn", "Geçişi Atla", ColorPalette.CharcoalPanel, ColorPalette.OffWhite, () => explorationController?.SkipIntroTransition(), 72f, 22f);

@@ -99,8 +99,8 @@ namespace VakaOdasi.Player
                 return m;
             }
 
-            Material skinMat = MakeMat(def.SkinTone, 0.30f);
-            Material hairMat = MakeMat(def.HairColor, 0.24f);
+            Material skinMat = MakeMat(def.SkinTone, 0.12f);
+            Material hairMat = MakeMat(def.HairColor, 0.16f);
             Material coatMat = MakeMat(def.PrimaryGarmentColor, def.CoatSilhouette == CoatSilhouetteType.LeatherJacket ? 0.55f : 0.22f);
             Material innerMat = MakeMat(def.SecondaryGarmentColor, 0.20f);
             Material darkTrouserMat = MakeMat(Color.Lerp(def.SecondaryGarmentColor, ColorPalette.Charcoal, 0.65f), 0.22f);
