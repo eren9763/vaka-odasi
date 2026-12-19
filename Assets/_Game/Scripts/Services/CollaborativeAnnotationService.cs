@@ -55,6 +55,7 @@ namespace VakaOdasi.Services
 
         public event Action<string, string> OnPageAnnotationsChanged;
         public event Action<string> OnStaleOwnershipRejected;
+        public event Action<string, AnnotationOperationRecord> OnLocalOperationRecorded;
 
         public CollaborativeAnnotationService(IEvidenceService evidence, string initialSessionId = null, string authorId = null)
         {
@@ -148,6 +149,7 @@ namespace VakaOdasi.Services
 
             ProcessAuthorityAckIfConnected(env, op);
             PersistEnvelopeLocally(env);
+            OnLocalOperationRecorded?.Invoke(evidenceId, op);
             OnPageAnnotationsChanged?.Invoke(evidenceId, pageId);
             return stroke;
         }
@@ -193,6 +195,7 @@ namespace VakaOdasi.Services
 
             ProcessAuthorityAckIfConnected(env, deleteOp);
             PersistEnvelopeLocally(env);
+            OnLocalOperationRecorded?.Invoke(evidenceId, deleteOp);
             OnPageAnnotationsChanged?.Invoke(evidenceId, pageId);
             return deleteOp.syncState != AnnotationSyncState.RejectedStaleOwnership;
         }
@@ -401,6 +404,75 @@ namespace VakaOdasi.Services
             {
                 SavePageSnapshot(evidenceId, pageId, finalSnapshotPng);
             }
+        }
+
+        public void ImportServerOperationHistory(string sessionId, string evidenceId, IReadOnlyList<Networking.NetAnnotationOpDto> serverOps)
+        {
+            if (string.IsNullOrWhiteSpace(evidenceId) || serverOps == null) return;
+            if (!string.IsNullOrWhiteSpace(sessionId) && sessionId != currentSessionId)
+            {
+                StartNewSession(sessionId, localAuthorId);
+            }
+
+            const string pageId = "page_01";
+            AnnotationOperationLogEnvelope env = GetOrLoadEnvelope(evidenceId, pageId);
+            env.operations.Clear();
+
+            for (int i = 0; i < serverOps.Count; i++)
+            {
+                Networking.NetAnnotationOpDto netOp = serverOps[i];
+                if (netOp == null) continue;
+
+                AnnotationStrokeRecord stroke = null;
+                if (netOp.opKind == 0)
+                {
+                    stroke = new AnnotationStrokeRecord
+                    {
+                        sessionId = currentSessionId,
+                        caseVersion = netOp.caseVersion ?? currentCaseVersion,
+                        evidenceId = evidenceId,
+                        pageId = string.IsNullOrEmpty(netOp.pageId) ? pageId : netOp.pageId,
+                        strokeId = netOp.targetStrokeId,
+                        authorId = netOp.authorId,
+                        authorName = netOp.authorName,
+                        tool = (AnnotationToolKind)netOp.tool,
+                        colorHex = netOp.colorHex,
+                        width = netOp.width,
+                        noteText = netOp.noteText,
+                        revision = netOp.revision,
+                        syncState = AnnotationSyncState.ServerConfirmed
+                    };
+                    if (netOp.points != null)
+                    {
+                        for (int p = 0; p < netOp.points.Count; p++)
+                        {
+                            stroke.points.Add(new NormalizedPoint(netOp.points[p].x, netOp.points[p].y));
+                        }
+                    }
+                }
+
+                env.operations.Add(new AnnotationOperationRecord
+                {
+                    operationId = netOp.operationId,
+                    opKind = (AnnotationOperationKind)netOp.opKind,
+                    sessionId = currentSessionId,
+                    caseVersion = netOp.caseVersion ?? currentCaseVersion,
+                    evidenceId = evidenceId,
+                    pageId = string.IsNullOrEmpty(netOp.pageId) ? pageId : netOp.pageId,
+                    targetStrokeId = netOp.targetStrokeId,
+                    authorId = netOp.authorId,
+                    revision = netOp.revision,
+                    syncState = AnnotationSyncState.ServerConfirmed,
+                    strokePayload = stroke
+                });
+                if (netOp.revision > env.latestConfirmedRevision)
+                {
+                    env.latestConfirmedRevision = netOp.revision;
+                }
+            }
+
+            PersistEnvelopeLocally(env);
+            OnPageAnnotationsChanged?.Invoke(evidenceId, pageId);
         }
 
         public void ClearAll()

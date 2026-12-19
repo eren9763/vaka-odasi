@@ -6,6 +6,7 @@ using UnityEngine.UI;
 using VakaOdasi.Core;
 using VakaOdasi.Data;
 using VakaOdasi.Interaction;
+using VakaOdasi.Networking;
 using VakaOdasi.Player;
 using VakaOdasi.Room;
 using VakaOdasi.Services;
@@ -19,6 +20,7 @@ namespace VakaOdasi.UI
         [SerializeField] private CharacterPreviewRig characterPreviewRig;
         [SerializeField] private RectTransform safeAreaRoot;
 
+        private VakaOdasiNetworkClient networkClient;
         private readonly Stack<GameObject> modalStack = new Stack<GameObject>();
 
         private GameObject mainMenuPanel;
@@ -48,29 +50,43 @@ namespace VakaOdasi.UI
         private UiLabel profileCharNameText;
         private UiLabel profileFeedbackText;
 
+        private UiInput createServerUrlInput;
         private UiInput createPasswordInput;
         private GameObject createPasswordGroup;
         private bool createRoomIsPrivate;
         private bool createPasswordVisible;
         private int createMaxPlayers = 6;
+        private int createDurationSeconds = 7200; // Varsayılan 2 saat (7200 sn)
         private UiLabel createMaxPlayersText;
+        private UiLabel createDurationText;
         private UiLabel createVisibilityText;
+        private UiLabel createStatusText;
 
+        private UiInput joinServerUrlInput;
         private UiInput joinCodeInput;
         private UiInput joinPasswordInput;
         private UiLabel joinStatusText;
 
+        private UiInput publicServerUrlInput;
         private bool publicRoomsJoinableOnly;
         private bool publicRoomsShowDevSamples;
         private Transform publicRoomsListContent;
         private UiLabel publicRoomsEmptyText;
+        private List<PublicRoomListingDto> livePublicRooms = new List<PublicRoomListingDto>();
 
-        private bool lobbyLocalReady = true;
+        private bool isLobbyInLiveNetworkMode;
+        private bool lobbyLocalReady;
         private bool lobbySimulateBusyAndUnready = true;
         private Transform lobbySeatsContainer;
+        private UiLabel lobbyBadgeText;
+        private UiLabel lobbyFeedbackText;
+        private Button lobbyStartOrExploreBtn;
 
         private UiLabel hudClockLabel;
         private UiLabel hudTeamLabel;
+        private GameObject hudSilentNoticeBar;
+        private UiLabel hudSilentNoticeLabel;
+        private float hudSilentNoticeHideAt;
         private Button hudInteractButton;
         private UiLabel hudInteractLabel;
         private Button hudStandUpButton;
@@ -79,10 +95,15 @@ namespace VakaOdasi.UI
         private VirtualThumbstick thumbstick;
         private LookTouchPad lookPad;
 
+        private UiLabel reconnectStatusLabel;
+        private UiLabel expiredHeaderTitleLabel;
+        private UiLabel expiredReasonLabel;
+
         private UiLabel settingsQualityValue;
         private Button settingsReturnMenuButton;
         private GameObject settingsTitlePauseBadge;
 
+        private Action pendingActionAfterConnect;
         private bool isUiBuilt;
         private static bool IsDevFeaturesEnabled => Application.isEditor || Debug.isDebugBuild;
 
@@ -99,16 +120,21 @@ namespace VakaOdasi.UI
             if (compositionRoot == null) compositionRoot = FindAnyObjectByType<AppCompositionRoot>();
             if (explorationController == null) explorationController = FindAnyObjectByType<RoomExplorationController>();
             if (characterPreviewRig == null) characterPreviewRig = FindAnyObjectByType<CharacterPreviewRig>();
+            networkClient = explorationController != null && explorationController.NetworkClient != null
+                ? explorationController.NetworkClient
+                : FindAnyObjectByType<VakaOdasiNetworkClient>();
 
             if (compositionRoot != null) compositionRoot.InitializeIfNeeded();
             BuildAllUiIfNeeded();
             BindExplorationEvents();
+            BindNetworkEvents();
             ShowMainMenu();
         }
 
         private void OnDestroy()
         {
             UnbindExplorationEvents();
+            UnbindNetworkEvents();
         }
 
         private void Update()
@@ -141,6 +167,41 @@ namespace VakaOdasi.UI
                     ToggleThirdPersonView();
                 }
             }
+
+            UpdateLiveHudStatus();
+        }
+
+        private void UpdateLiveHudStatus()
+        {
+            if (hudSilentNoticeBar != null && hudSilentNoticeBar.activeSelf && Time.unscaledTime >= hudSilentNoticeHideAt)
+            {
+                hudSilentNoticeBar.SetActive(false);
+            }
+
+            if (hudPanel == null || !hudPanel.activeSelf) return;
+
+            if (networkClient != null && networkClient.IsInRoom && networkClient.LatestSnapshot != null)
+            {
+                RoomStateSnapshotDto snap = networkClient.LatestSnapshot;
+                if (snap.durationSeconds <= 0)
+                {
+                    hudClockLabel.text = "Serbest keşif";
+                }
+                else
+                {
+                    int rem = networkClient.DisplayRemainingSeconds;
+                    int hrs = rem / 3600;
+                    int mins = (rem % 3600) / 60;
+                    int secs = rem % 60;
+                    hudClockLabel.text = $"{hrs:00}:{mins:00}:{secs:00}";
+                }
+                hudTeamLabel.text = $"Ekip: {snap.members.Count}/{snap.maxPlayers} · Oda: {snap.roomCode}";
+            }
+            else
+            {
+                hudClockLabel.text = compositionRoot.Services.SessionClock.DisplayLabel;
+                hudTeamLabel.text = "Ekip: 1/6 · Yerel";
+            }
         }
 
         private void BindExplorationEvents()
@@ -154,6 +215,7 @@ namespace VakaOdasi.UI
             explorationController.OnTvFullscreenOpened += HandleTvOpened;
             explorationController.OnCameraModeChanged += HandleCameraModeChanged;
             explorationController.OnPlayerSeatedChanged += HandleSeatedChanged;
+            explorationController.OnTransientRoomNotice += ShowHudSilentNotice;
         }
 
         private void UnbindExplorationEvents()
@@ -167,6 +229,35 @@ namespace VakaOdasi.UI
             explorationController.OnTvFullscreenOpened -= HandleTvOpened;
             explorationController.OnCameraModeChanged -= HandleCameraModeChanged;
             explorationController.OnPlayerSeatedChanged -= HandleSeatedChanged;
+            explorationController.OnTransientRoomNotice -= ShowHudSilentNotice;
+        }
+
+        private void BindNetworkEvents()
+        {
+            if (networkClient == null) return;
+            networkClient.OnConnectedAndAuthenticated += HandleNetAuthenticated;
+            networkClient.OnConnectionLost += HandleNetConnectionLost;
+            networkClient.OnPublicRoomsReceived += HandleNetPublicRooms;
+            networkClient.OnRoomJoinResult += HandleNetRoomJoinResult;
+            networkClient.OnSelectCharacterResult += HandleNetSelectCharacterResult;
+            networkClient.OnStartSessionResult += HandleNetStartSessionResult;
+            networkClient.OnRoomSnapshotUpdated += HandleNetRoomSnapshot;
+            networkClient.OnSessionTimeWarning += HandleNetTimeWarning;
+            networkClient.OnSessionExpired += HandleNetSessionExpired;
+        }
+
+        private void UnbindNetworkEvents()
+        {
+            if (networkClient == null) return;
+            networkClient.OnConnectedAndAuthenticated -= HandleNetAuthenticated;
+            networkClient.OnConnectionLost -= HandleNetConnectionLost;
+            networkClient.OnPublicRoomsReceived -= HandleNetPublicRooms;
+            networkClient.OnRoomJoinResult -= HandleNetRoomJoinResult;
+            networkClient.OnSelectCharacterResult -= HandleNetSelectCharacterResult;
+            networkClient.OnStartSessionResult -= HandleNetStartSessionResult;
+            networkClient.OnRoomSnapshotUpdated -= HandleNetRoomSnapshot;
+            networkClient.OnSessionTimeWarning -= HandleNetTimeWarning;
+            networkClient.OnSessionExpired -= HandleNetSessionExpired;
         }
 
         public void BuildAllUiIfNeeded()
@@ -245,12 +336,16 @@ namespace VakaOdasi.UI
             RectTransform divider = UiFactory.CreatePanel(leftRail, "Divider", ColorPalette.BrassDim, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
             divider.gameObject.AddComponent<LayoutElement>().minHeight = 2f;
 
-            UiFactory.CreateButton(leftRail, "ExploreRoomBtn", "Odayı Keşfet", ColorPalette.Brass, ColorPalette.Charcoal, StartRoomExploration, 84f, 25f);
+            UiFactory.CreateButton(leftRail, "ExploreRoomBtn", "Odayı Keşfet (Serbest)", ColorPalette.Brass, ColorPalette.Charcoal, StartOfflineExploration, 82f, 24f);
             UiFactory.CreateButton(leftRail, "CreateRoomBtn", "Oda Kur", ColorPalette.CharcoalElevated, ColorPalette.OffWhite, () => OpenModal(createRoomPanel), 74f, 22f);
             UiFactory.CreateButton(leftRail, "JoinCodeBtn", "Kodla Katıl", ColorPalette.CharcoalElevated, ColorPalette.OffWhite, () => OpenModal(joinCodePanel), 74f, 22f);
-            UiFactory.CreateButton(leftRail, "PublicRoomsBtn", "Açık Odalar", ColorPalette.CharcoalElevated, ColorPalette.OffWhite, () => { RefreshPublicRoomsList(); OpenModal(publicRoomsPanel); }, 74f, 22f);
+            UiFactory.CreateButton(leftRail, "PublicRoomsBtn", "Açık Odalar", ColorPalette.CharcoalElevated, ColorPalette.OffWhite, () =>
+            {
+                OpenModal(publicRoomsPanel);
+                RequestLivePublicRooms();
+            }, 74f, 22f);
 
-            UiLabel stageFoot = UiFactory.CreateText(leftRail, "StageNote", $"{compositionRoot.Services.BrandConfig.StageLabel} · Çevrim dışı yerel keşif", 16f, ColorPalette.MutedOffWhite, UiTextAlign.BottomLeft);
+            UiLabel stageFoot = UiFactory.CreateText(leftRail, "StageNote", "Aşama 3 · Otoriter Sunucu & Lobi + Serbest Keşif", 16f, ColorPalette.MutedOffWhite, UiTextAlign.BottomLeft);
             LayoutElement footLe = stageFoot.gameObject.AddComponent<LayoutElement>();
             footLe.flexibleHeight = 1f;
             footLe.minHeight = 32f;
@@ -280,7 +375,7 @@ namespace VakaOdasi.UI
             RectTransform panel = CreateModalFrame("ProfilePanel", "PROFİL · YEREL KAYIT", out Transform body);
             profilePanel = panel.gameObject;
 
-            UiFactory.CreateText(body, "AuthNote", "Takma ad ve karakter seçimi yalnızca bu cihazda saklanır. Gerçek kimlik doğrulaması değildir.", 19f, ColorPalette.MutedOffWhite).gameObject.AddComponent<LayoutElement>().minHeight = 36f;
+            UiFactory.CreateText(body, "AuthNote", "Takma ad ve varsayılan karakter cihazda saklanır; odaya girişte sunucu ayrı oturum yetki jetonu üretir.", 19f, ColorPalette.MutedOffWhite).gameObject.AddComponent<LayoutElement>().minHeight = 36f;
 
             UiFactory.CreateText(body, "NickLabel", "Takma Ad", 21f, ColorPalette.Brass, UiTextAlign.MiddleLeft, true).gameObject.AddComponent<LayoutElement>().minHeight = 32f;
             profileNicknameInput = UiFactory.CreateInputField(body, "NicknameInput", "Takma adınızı girin...");
@@ -311,75 +406,78 @@ namespace VakaOdasi.UI
 
             profileFeedbackText = UiFactory.CreateText(body, "Feedback", string.Empty, 19f, ColorPalette.Brass);
             profileFeedbackText.gameObject.AddComponent<LayoutElement>().minHeight = 28f;
-            UiFactory.CreateButton(body, "SaveProfileBtn", "Yerel Profili Kaydet", ColorPalette.Brass, ColorPalette.Charcoal, SaveProfile, 76f, 23f);
+            UiFactory.CreateButton(body, "SaveProfileBtn", "Profili Kaydet", ColorPalette.Brass, ColorPalette.Charcoal, SaveProfile, 76f, 23f);
 
             profilePanel.SetActive(false);
         }
 
         private void BuildCreateRoomPanel()
         {
-            RectTransform panel = CreateModalFrame("CreateRoomPanel", "ODA KUR", out Transform body);
+            RectTransform panel = CreateModalFrame("CreateRoomPanel", "ODA KUR · OTORİTER SUNUCU", out Transform body);
             createRoomPanel = panel.gameObject;
 
-            UiFactory.CreateText(body, "OfflineBanner", "Aşama 1 yerel prototipte gerçek oda kurma kapalıdır. Tasarımı incelemek için Bekleme Odası Önizlemesini açabilirsiniz.", 19f, ColorPalette.Brass).gameObject.AddComponent<LayoutElement>().minHeight = 44f;
+            createServerUrlInput = UiFactory.CreateInputField(body, "CreateServerUrl", "Sunucu WebSocket Adresi (örn. ws://127.0.0.1:7778)", 58f);
+            createServerUrlInput.text = networkClient != null ? networkClient.ServerUrl : "ws://127.0.0.1:7778";
 
             GameObject visRow = new GameObject("VisibilityRow", typeof(RectTransform), typeof(HorizontalLayoutGroup), typeof(LayoutElement));
             visRow.transform.SetParent(body, false);
-            visRow.GetComponent<LayoutElement>().minHeight = 72f;
+            visRow.GetComponent<LayoutElement>().minHeight = 64f;
             HorizontalLayoutGroup vHlg = visRow.GetComponent<HorizontalLayoutGroup>();
             vHlg.spacing = 14f;
             vHlg.childControlWidth = true;
             vHlg.childForceExpandWidth = true;
 
-            UiFactory.CreateButton(visRow.transform, "PublicOpt", "Herkese Açık", ColorPalette.PalePetrol, ColorPalette.OffWhite, () => SetCreateVisibility(false), 68f, 21f);
-            UiFactory.CreateButton(visRow.transform, "PrivateOpt", "Özel Oda (Şifreli)", ColorPalette.CharcoalElevated, ColorPalette.OffWhite, () => SetCreateVisibility(true), 68f, 21f);
-            createVisibilityText = UiFactory.CreateText(body, "VisibilityStatus", "Oda türü: Herkese Açık", 20f, ColorPalette.OffWhite);
-            createVisibilityText.gameObject.AddComponent<LayoutElement>().minHeight = 32f;
+            UiFactory.CreateButton(visRow.transform, "PublicOpt", "Herkese Açık (Listelenir)", ColorPalette.PalePetrol, ColorPalette.OffWhite, () => SetCreateVisibility(false), 62f, 20f);
+            UiFactory.CreateButton(visRow.transform, "PrivateOpt", "Özel Oda (Şifreli · Gizli)", ColorPalette.CharcoalElevated, ColorPalette.OffWhite, () => SetCreateVisibility(true), 62f, 20f);
+            createVisibilityText = UiFactory.CreateText(body, "VisibilityStatus", "Oda türü: Herkese Açık (Genel listede görünür)", 19f, ColorPalette.OffWhite);
+            createVisibilityText.gameObject.AddComponent<LayoutElement>().minHeight = 28f;
 
             GameObject pwdGroup = new GameObject("PasswordGroup", typeof(RectTransform), typeof(HorizontalLayoutGroup), typeof(LayoutElement));
             pwdGroup.transform.SetParent(body, false);
-            pwdGroup.GetComponent<LayoutElement>().minHeight = 72f;
+            pwdGroup.GetComponent<LayoutElement>().minHeight = 64f;
             HorizontalLayoutGroup pHlg = pwdGroup.GetComponent<HorizontalLayoutGroup>();
             pHlg.spacing = 12f;
             pHlg.childControlWidth = true;
             createPasswordGroup = pwdGroup;
 
-            createPasswordInput = UiFactory.CreateInputField(pwdGroup.transform, "RoomPassword", "Özel oda şifresi...", 70f, true);
+            createPasswordInput = UiFactory.CreateInputField(pwdGroup.transform, "RoomPassword", "Özel oda şifresi (istemcilere dağıtılmaz)...", 62f, true);
             createPasswordInput.gameObject.GetComponent<LayoutElement>().flexibleWidth = 1f;
-            Button togglePwdBtn = UiFactory.CreateButton(pwdGroup.transform, "TogglePwd", "Göster / Gizle", ColorPalette.CharcoalElevated, ColorPalette.OffWhite, ToggleCreatePasswordVisibility, 70f, 19f);
-            togglePwdBtn.GetComponent<LayoutElement>().minWidth = 190f;
+            Button togglePwdBtn = UiFactory.CreateButton(pwdGroup.transform, "TogglePwd", "Göster / Gizle", ColorPalette.CharcoalElevated, ColorPalette.OffWhite, ToggleCreatePasswordVisibility, 62f, 18f);
+            togglePwdBtn.GetComponent<LayoutElement>().minWidth = 180f;
             createPasswordGroup.SetActive(false);
 
-            GameObject capRow = new GameObject("CapacityRow", typeof(RectTransform), typeof(HorizontalLayoutGroup), typeof(LayoutElement));
+            // Kapasite (2..6) ve Oturum Süresi (7200s / 10800s / Süresiz)
+            GameObject capRow = new GameObject("CapacityAndDurationRow", typeof(RectTransform), typeof(HorizontalLayoutGroup), typeof(LayoutElement));
             capRow.transform.SetParent(body, false);
-            capRow.GetComponent<LayoutElement>().minHeight = 70f;
+            capRow.GetComponent<LayoutElement>().minHeight = 64f;
             HorizontalLayoutGroup cHlg = capRow.GetComponent<HorizontalLayoutGroup>();
-            cHlg.spacing = 14f;
+            cHlg.spacing = 12f;
             cHlg.childAlignment = TextAnchor.MiddleLeft;
             cHlg.childControlWidth = false;
 
-            createMaxPlayersText = UiFactory.CreateText(capRow.transform, "CapLabel", "Oyuncu Sınırı: 6 kişi (En çok 6)", 21f, ColorPalette.OffWhite, UiTextAlign.MiddleLeft);
-            createMaxPlayersText.gameObject.AddComponent<LayoutElement>().minWidth = 360f;
-            Button minusCap = UiFactory.CreateButton(capRow.transform, "MinusCap", "−", ColorPalette.CharcoalElevated, ColorPalette.OffWhite, () => ChangeCreateCapacity(-1), 64f, 26f);
-            minusCap.GetComponent<LayoutElement>().minWidth = 76f;
-            Button plusCap = UiFactory.CreateButton(capRow.transform, "PlusCap", "+", ColorPalette.CharcoalElevated, ColorPalette.OffWhite, () => ChangeCreateCapacity(1), 64f, 26f);
-            plusCap.GetComponent<LayoutElement>().minWidth = 76f;
+            createMaxPlayersText = UiFactory.CreateText(capRow.transform, "CapLabel", "Oyuncu Sınırı: 6 kişi", 19f, ColorPalette.OffWhite, UiTextAlign.MiddleLeft);
+            createMaxPlayersText.gameObject.AddComponent<LayoutElement>().minWidth = 220f;
+            UiFactory.CreateButton(capRow.transform, "MinusCap", "−", ColorPalette.CharcoalElevated, ColorPalette.OffWhite, () => ChangeCreateCapacity(-1), 58f, 24f).GetComponent<LayoutElement>().minWidth = 64f;
+            UiFactory.CreateButton(capRow.transform, "PlusCap", "+", ColorPalette.CharcoalElevated, ColorPalette.OffWhite, () => ChangeCreateCapacity(1), 58f, 24f).GetComponent<LayoutElement>().minWidth = 64f;
 
-            string emptyCatalogMsg = compositionRoot.Services.EntitlementService.EmptyCatalogMessage;
-            UiFactory.CreateText(body, "CaseSelectionInfo", $"Dava Seçimi: {emptyCatalogMsg}   |   Tahmini Süre: —", 21f, ColorPalette.WarningBurgundy, UiTextAlign.MiddleLeft, true).gameObject.AddComponent<LayoutElement>().minHeight = 40f;
+            createDurationText = UiFactory.CreateText(capRow.transform, "DurLabel", "Oturum Süresi: 2 Saat (7200 sn)", 19f, ColorPalette.Brass, UiTextAlign.MiddleLeft);
+            createDurationText.gameObject.AddComponent<LayoutElement>().minWidth = 290f;
+            Button cycleDur = UiFactory.CreateButton(capRow.transform, "CycleDur", "Süreyi Değiştir", ColorPalette.CharcoalElevated, ColorPalette.OffWhite, CycleCreateDuration, 58f, 18f);
+            cycleDur.GetComponent<LayoutElement>().minWidth = 175f;
+
+            createStatusText = UiFactory.CreateText(body, "CreateStatus", "Bağımsız sunucu sürecine bağlanarak gerçek 6 kişilik oda kurar.", 18f, ColorPalette.MutedOffWhite);
+            createStatusText.gameObject.AddComponent<LayoutElement>().minHeight = 28f;
 
             GameObject actionRow = new GameObject("ActionRow", typeof(RectTransform), typeof(HorizontalLayoutGroup), typeof(LayoutElement));
             actionRow.transform.SetParent(body, false);
-            actionRow.GetComponent<LayoutElement>().minHeight = 78f;
+            actionRow.GetComponent<LayoutElement>().minHeight = 72f;
             HorizontalLayoutGroup aHlg = actionRow.GetComponent<HorizontalLayoutGroup>();
             aHlg.spacing = 16f;
             aHlg.childControlWidth = true;
             aHlg.childForceExpandWidth = true;
 
-            Button disabledCreate = UiFactory.CreateButton(actionRow.transform, "DisabledCreateBtn", "Odayı Kur (Çevrim Dışı)", ColorPalette.DisabledSurface, ColorPalette.DisabledText, null, 74f, 22f);
-            disabledCreate.interactable = false;
-
-            UiFactory.CreateButton(actionRow.transform, "PreviewLobbyBtn", "Bekleme Odasını Önizle", ColorPalette.Brass, ColorPalette.Charcoal, OpenLobbyPreview, 74f, 22f);
+            UiFactory.CreateButton(actionRow.transform, "LiveCreateBtn", "Sunucuda Oda Kur", ColorPalette.Brass, ColorPalette.Charcoal, CreateLiveRoomClicked, 70f, 22f);
+            UiFactory.CreateButton(actionRow.transform, "PreviewLobbyBtn", "Yerel Önizleme (Çevrim Dışı)", ColorPalette.CharcoalElevated, ColorPalette.OffWhite, OpenOfflineLobbyPreview, 70f, 19f);
 
             createRoomPanel.SetActive(false);
         }
@@ -389,32 +487,32 @@ namespace VakaOdasi.UI
             RectTransform panel = CreateModalFrame("JoinCodePanel", "KODLA KATIL", out Transform body);
             joinCodePanel = panel.gameObject;
 
-            UiFactory.CreateText(body, "JoinNote", "Oda numarası ve şifre ayrı alanlardadır. Aşama 1'de canlı ağ isteği gönderilmez.", 19f, ColorPalette.MutedOffWhite).gameObject.AddComponent<LayoutElement>().minHeight = 36f;
+            joinServerUrlInput = UiFactory.CreateInputField(body, "JoinServerUrl", "Sunucu WebSocket Adresi (örn. ws://127.0.0.1:7778)", 58f);
+            joinServerUrlInput.text = networkClient != null ? networkClient.ServerUrl : "ws://127.0.0.1:7778";
 
-            joinCodeInput = UiFactory.CreateInputField(body, "RoomCodeInput", "Oda Numarası (örn. VK4829)");
-            joinPasswordInput = UiFactory.CreateInputField(body, "RoomPasswordInput", "Oda Şifresi (varsa)", 72f, true);
+            joinCodeInput = UiFactory.CreateInputField(body, "RoomCodeInput", "Oda Numarası (6 karakter, örn. VK4829)", 66f);
+            joinPasswordInput = UiFactory.CreateInputField(body, "RoomPasswordInput", "Özel Oda Şifresi (açık odada boş bırakın)", 66f, true);
 
-            joinStatusText = UiFactory.CreateText(body, "JoinStatus", "Durum: Yerel doğrulama hazır (canlı istek kapalı).", 20f, ColorPalette.OffWhite);
-            joinStatusText.gameObject.AddComponent<LayoutElement>().minHeight = 52f;
+            joinStatusText = UiFactory.CreateText(body, "JoinStatus", "Oda numarası tek başına yetki değildir; sunucu şifre ve deneme sınırı uygular.", 19f, ColorPalette.OffWhite);
+            joinStatusText.gameObject.AddComponent<LayoutElement>().minHeight = 46f;
 
-            UiFactory.CreateButton(body, "ValidateJoinBtn", "Biçimi Doğrula (Canlı İstek Göndermez)", ColorPalette.Brass, ColorPalette.Charcoal, ValidateJoinInput, 74f, 22f);
+            UiFactory.CreateButton(body, "LiveJoinBtn", "Sunucuya Bağlan ve Odaya Katıl", ColorPalette.Brass, ColorPalette.Charcoal, JoinLiveRoomByCodeClicked, 70f, 22f);
 
             if (IsDevFeaturesEnabled)
             {
-                UiFactory.CreateText(body, "DevJoinStatesTitle", "Geliştirici Durum Önizlemesi:", 19f, ColorPalette.Brass, UiTextAlign.MiddleLeft, true).gameObject.AddComponent<LayoutElement>().minHeight = 32f;
                 GameObject devStatesRow = new GameObject("DevJoinStatesRow", typeof(RectTransform), typeof(HorizontalLayoutGroup), typeof(LayoutElement));
                 devStatesRow.transform.SetParent(body, false);
-                devStatesRow.GetComponent<LayoutElement>().minHeight = 68f;
+                devStatesRow.GetComponent<LayoutElement>().minHeight = 58f;
                 HorizontalLayoutGroup dHlg = devStatesRow.GetComponent<HorizontalLayoutGroup>();
                 dHlg.spacing = 8f;
                 dHlg.childControlWidth = true;
                 dHlg.childForceExpandWidth = true;
 
-                UiFactory.CreateButton(devStatesRow.transform, "StEmpty", "Boş", ColorPalette.CharcoalElevated, ColorPalette.OffWhite, () => ShowJoinPreviewState(JoinCodePreviewState.EmptyField), 64f, 18f);
-                UiFactory.CreateButton(devStatesRow.transform, "StFmt", "Hatalı Biçim", ColorPalette.CharcoalElevated, ColorPalette.OffWhite, () => ShowJoinPreviewState(JoinCodePreviewState.InvalidFormat), 64f, 18f);
-                UiFactory.CreateButton(devStatesRow.transform, "StFull", "Dolu Oda", ColorPalette.WarningBurgundy, ColorPalette.OffWhite, () => ShowJoinPreviewState(JoinCodePreviewState.RoomFull), 64f, 18f);
-                UiFactory.CreateButton(devStatesRow.transform, "StExp", "Süresi Dolmuş", ColorPalette.WarningBurgundy, ColorPalette.OffWhite, () => ShowJoinPreviewState(JoinCodePreviewState.RoomExpired), 64f, 18f);
-                UiFactory.CreateButton(devStatesRow.transform, "StNet", "Bağlantı Sorunu", ColorPalette.WarningBurgundy, ColorPalette.OffWhite, () => ShowJoinPreviewState(JoinCodePreviewState.ConnectionError), 64f, 18f);
+                UiFactory.CreateButton(devStatesRow.transform, "StEmpty", "Önizle: Boş", ColorPalette.CharcoalElevated, ColorPalette.OffWhite, () => ShowJoinPreviewState(JoinCodePreviewState.EmptyField), 54f, 16f);
+                UiFactory.CreateButton(devStatesRow.transform, "StFmt", "Hatalı Biçim", ColorPalette.CharcoalElevated, ColorPalette.OffWhite, () => ShowJoinPreviewState(JoinCodePreviewState.InvalidFormat), 54f, 16f);
+                UiFactory.CreateButton(devStatesRow.transform, "StFull", "Dolu Oda", ColorPalette.WarningBurgundy, ColorPalette.OffWhite, () => ShowJoinPreviewState(JoinCodePreviewState.RoomFull), 54f, 16f);
+                UiFactory.CreateButton(devStatesRow.transform, "StExp", "Süresi Dolmuş", ColorPalette.WarningBurgundy, ColorPalette.OffWhite, () => ShowJoinPreviewState(JoinCodePreviewState.RoomExpired), 54f, 16f);
+                UiFactory.CreateButton(devStatesRow.transform, "StNet", "Ağ Hatası", ColorPalette.WarningBurgundy, ColorPalette.OffWhite, () => ShowJoinPreviewState(JoinCodePreviewState.ConnectionError), 54f, 16f);
             }
 
             joinCodePanel.SetActive(false);
@@ -422,8 +520,22 @@ namespace VakaOdasi.UI
 
         private void BuildPublicRoomsPanel()
         {
-            RectTransform panel = CreateModalFrame("PublicRoomsPanel", "AÇIK ODALAR", out Transform body);
+            RectTransform panel = CreateModalFrame("PublicRoomsPanel", "AÇIK ODALAR (ÖZEL ODALAR GİZLİDİR)", out Transform body);
             publicRoomsPanel = panel.gameObject;
+
+            GameObject topRow = new GameObject("ServerRefreshRow", typeof(RectTransform), typeof(HorizontalLayoutGroup), typeof(LayoutElement));
+            topRow.transform.SetParent(body, false);
+            topRow.GetComponent<LayoutElement>().minHeight = 62f;
+            HorizontalLayoutGroup tHlg = topRow.GetComponent<HorizontalLayoutGroup>();
+            tHlg.spacing = 12f;
+            tHlg.childControlWidth = true;
+
+            publicServerUrlInput = UiFactory.CreateInputField(topRow.transform, "PubServerUrl", "ws://127.0.0.1:7778", 58f);
+            publicServerUrlInput.text = networkClient != null ? networkClient.ServerUrl : "ws://127.0.0.1:7778";
+            publicServerUrlInput.gameObject.GetComponent<LayoutElement>().flexibleWidth = 1f;
+
+            Button refreshBtn = UiFactory.CreateButton(topRow.transform, "RefreshRoomsBtn", "Sunucudan Yenile", ColorPalette.PalePetrol, ColorPalette.OffWhite, RequestLivePublicRooms, 58f, 19f);
+            refreshBtn.GetComponent<LayoutElement>().minWidth = 220f;
 
             UiFactory.CreateToggleRow(body, "JoinableOnlyToggle", "Yalnızca katılınabilir odaları göster", false, v =>
             {
@@ -433,15 +545,15 @@ namespace VakaOdasi.UI
 
             if (IsDevFeaturesEnabled)
             {
-                UiFactory.CreateToggleRow(body, "DevSampleRoomsToggle", "[Geliştirici] Arayüz örneği satırlarını göster (kurgusal)", false, v =>
+                UiFactory.CreateToggleRow(body, "DevSampleRoomsToggle", "[Geliştirici] Arayüz örneği satırlarını göster", false, v =>
                 {
                     publicRoomsShowDevSamples = v;
                     RefreshPublicRoomsList();
                 });
             }
 
-            publicRoomsEmptyText = UiFactory.CreateText(body, "EmptyRoomsNote", "Şu anda katılınabilir açık oda yok. (Çevrim içi servis Aşama 1'de kapalıdır.)", 21f, ColorPalette.MutedOffWhite, UiTextAlign.Center);
-            publicRoomsEmptyText.gameObject.AddComponent<LayoutElement>().minHeight = 64f;
+            publicRoomsEmptyText = UiFactory.CreateText(body, "EmptyRoomsNote", "Şu anda listelenecek açık oda bulunamadı.", 20f, ColorPalette.MutedOffWhite, UiTextAlign.Center);
+            publicRoomsEmptyText.gameObject.AddComponent<LayoutElement>().minHeight = 52f;
 
             GameObject listGo = new GameObject("RoomsList", typeof(RectTransform), typeof(VerticalLayoutGroup), typeof(LayoutElement));
             listGo.transform.SetParent(body, false);
@@ -457,20 +569,20 @@ namespace VakaOdasi.UI
 
         private void BuildLobbyPreviewPanel()
         {
-            RectTransform panel = CreateModalFrame("LobbyPreviewPanel", "BEKLEME ODASI · YEREL ÖNİZLEME", out Transform body);
+            RectTransform panel = CreateModalFrame("LobbyPreviewPanel", "BEKLEME ODASI", out Transform body);
             lobbyPreviewPanel = panel.gameObject;
 
-            RectTransform badge = UiFactory.CreatePanel(body, "LocalPreviewBadge", ColorPalette.PalePetrol, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
-            badge.gameObject.AddComponent<LayoutElement>().minHeight = 52f;
-            UiLabel badgeText = UiFactory.CreateText(badge, "BadgeText", "YEREL ÖNİZLEME · Davet Kodu: YEREL-0000 · Mikrofon: Çevrim dışı (izin istenmez)", 19f, ColorPalette.OffWhite, UiTextAlign.Center, true);
-            badgeText.rectTransform.anchorMin = Vector2.zero;
-            badgeText.rectTransform.anchorMax = Vector2.one;
-            badgeText.rectTransform.offsetMin = Vector2.zero;
-            badgeText.rectTransform.offsetMax = Vector2.zero;
+            RectTransform badge = UiFactory.CreatePanel(body, "LobbyModeBadge", ColorPalette.PalePetrol, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
+            badge.gameObject.AddComponent<LayoutElement>().minHeight = 50f;
+            lobbyBadgeText = UiFactory.CreateText(badge, "BadgeText", "YEREL ÖNİZLEME · Davet Kodu: YEREL-0000", 19f, ColorPalette.OffWhite, UiTextAlign.Center, true);
+            lobbyBadgeText.rectTransform.anchorMin = Vector2.zero;
+            lobbyBadgeText.rectTransform.anchorMax = Vector2.one;
+            lobbyBadgeText.rectTransform.offsetMin = Vector2.zero;
+            lobbyBadgeText.rectTransform.offsetMax = Vector2.zero;
 
             GameObject seatsGo = new GameObject("SeatsContainer", typeof(RectTransform), typeof(GridLayoutGroup), typeof(LayoutElement));
             seatsGo.transform.SetParent(body, false);
-            seatsGo.GetComponent<LayoutElement>().minHeight = 250f;
+            seatsGo.GetComponent<LayoutElement>().minHeight = 248f;
             GridLayoutGroup grid = seatsGo.GetComponent<GridLayoutGroup>();
             grid.constraint = GridLayoutGroup.Constraint.FixedColumnCount;
             grid.constraintCount = 3;
@@ -478,27 +590,21 @@ namespace VakaOdasi.UI
             grid.spacing = new Vector2(12f, 12f);
             lobbySeatsContainer = seatsGo.transform;
 
-            if (IsDevFeaturesEnabled)
-            {
-                UiFactory.CreateToggleRow(body, "SimUnreadyToggle", "[Geliştirici] Hazır olmayan oyuncu ve dolu karakter durumunu simüle et", lobbySimulateBusyAndUnready, v =>
-                {
-                    lobbySimulateBusyAndUnready = v;
-                    RefreshLobbySeats();
-                });
-            }
+            lobbyFeedbackText = UiFactory.CreateText(body, "LobbyFeedback", "Tüm oyuncular hazır olmadan oturum başlatılamaz. Her oyuncu farklı karakter seçer.", 18f, ColorPalette.Brass);
+            lobbyFeedbackText.gameObject.AddComponent<LayoutElement>().minHeight = 28f;
 
             GameObject bottomRow = new GameObject("LobbyActions", typeof(RectTransform), typeof(HorizontalLayoutGroup), typeof(LayoutElement));
             bottomRow.transform.SetParent(body, false);
-            bottomRow.GetComponent<LayoutElement>().minHeight = 76f;
+            bottomRow.GetComponent<LayoutElement>().minHeight = 72f;
             HorizontalLayoutGroup bHlg = bottomRow.GetComponent<HorizontalLayoutGroup>();
             bHlg.spacing = 12f;
             bHlg.childControlWidth = true;
             bHlg.childForceExpandWidth = true;
 
-            UiFactory.CreateButton(bottomRow.transform, "ReadyToggleBtn", "Hazır Durumu Değiştir", ColorPalette.CharcoalElevated, ColorPalette.OffWhite, () => { lobbyLocalReady = !lobbyLocalReady; RefreshLobbySeats(); }, 72f, 20f);
-            UiFactory.CreateButton(bottomRow.transform, "LobbyChangeCharBtn", "Karakteri Değiştir", ColorPalette.PalePetrol, ColorPalette.OffWhite, () => OpenCharacterSelection(true), 72f, 20f);
-            UiFactory.CreateButton(bottomRow.transform, "LobbyExploreBtn", "Odayı Keşfet", ColorPalette.Brass, ColorPalette.Charcoal, StartRoomExploration, 72f, 22f);
-            UiFactory.CreateButton(bottomRow.transform, "LobbyLeaveBtn", "Ayrıl", ColorPalette.WarningBurgundy, ColorPalette.OffWhite, () => PopTopModal(), 72f, 20f);
+            UiFactory.CreateButton(bottomRow.transform, "ReadyToggleBtn", "Hazır / Hazır Değil", ColorPalette.CharcoalElevated, ColorPalette.OffWhite, ToggleLobbyReadyClicked, 68f, 19f);
+            UiFactory.CreateButton(bottomRow.transform, "LobbyChangeCharBtn", "Karakteri Değiştir", ColorPalette.PalePetrol, ColorPalette.OffWhite, () => OpenCharacterSelection(true), 68f, 19f);
+            lobbyStartOrExploreBtn = UiFactory.CreateButton(bottomRow.transform, "LobbyStartBtn", "Soruşturmayı Başlat", ColorPalette.Brass, ColorPalette.Charcoal, LobbyPrimaryStartClicked, 68f, 21f);
+            UiFactory.CreateButton(bottomRow.transform, "LobbyLeaveBtn", "Odadan Ayrıl", ColorPalette.WarningBurgundy, ColorPalette.OffWhite, LeaveLobbyClicked, 68f, 19f);
 
             lobbyPreviewPanel.SetActive(false);
         }
@@ -538,6 +644,16 @@ namespace VakaOdasi.UI
             hudClockLabel = UiFactory.CreateText(topStrip, "ClockLabel", compositionRoot.Services.SessionClock.DisplayLabel, 20f, ColorPalette.Brass, UiTextAlign.Center, true);
             hudTeamLabel = UiFactory.CreateText(topStrip, "TeamLabel", "Ekip: 1/6 · Yerel", 19f, ColorPalette.OffWhite, UiTextAlign.Center);
 
+            // Sessiz süre uyarıları (30 / 10 / 5 dk) ve "Bu belgeyi Deniz inceliyor" bildirimi için sakin üst şerit
+            RectTransform noticeBar = UiFactory.CreatePanel(rt, "SilentNoticeBar", new Color(0.14f, 0.17f, 0.18f, 0.92f), new Vector2(0.24f, 1f), new Vector2(0.76f, 1f), new Vector2(0f, -126f), new Vector2(0f, -76f));
+            hudSilentNoticeLabel = UiFactory.CreateText(noticeBar, "NoticeText", string.Empty, 19f, ColorPalette.Brass, UiTextAlign.Center, true);
+            hudSilentNoticeLabel.rectTransform.anchorMin = Vector2.zero;
+            hudSilentNoticeLabel.rectTransform.anchorMax = Vector2.one;
+            hudSilentNoticeLabel.rectTransform.offsetMin = new Vector2(16f, 4f);
+            hudSilentNoticeLabel.rectTransform.offsetMax = new Vector2(-16f, -4f);
+            hudSilentNoticeBar = noticeBar.gameObject;
+            hudSilentNoticeBar.SetActive(false);
+
             Button pauseBtn = UiFactory.CreateButton(rt, "PauseBtn", "Menü / Ayarlar", ColorPalette.CharcoalPanel, ColorPalette.OffWhite, () => OpenSettings(true), 60f, 18f);
             RectTransform pauseRt = pauseBtn.GetComponent<RectTransform>();
             pauseRt.anchorMin = new Vector2(1f, 1f);
@@ -556,9 +672,9 @@ namespace VakaOdasi.UI
             VerticalLayoutGroup dVlg = drawer.gameObject.AddComponent<VerticalLayoutGroup>();
             dVlg.padding = new RectOffset(20, 20, 20, 20);
             dVlg.spacing = 12f;
-            UiFactory.CreateText(drawer, "CommHeader", "İLETİŞİM · ÇEVRİM DIŞI", 21f, ColorPalette.Brass, UiTextAlign.MiddleLeft, true).gameObject.AddComponent<LayoutElement>().minHeight = 32f;
+            UiFactory.CreateText(drawer, "CommHeader", "İLETİŞİM", 21f, ColorPalette.Brass, UiTextAlign.MiddleLeft, true).gameObject.AddComponent<LayoutElement>().minHeight = 32f;
             UiFactory.CreateText(drawer, "CommDesc", compositionRoot.Services.CommunicationService.OfflineNotice, 18f, ColorPalette.OffWhite).gameObject.AddComponent<LayoutElement>().minHeight = 72f;
-            Button micDisabled = UiFactory.CreateButton(drawer, "MicDisabled", "Mikrofon (Çevrim dışı)", ColorPalette.DisabledSurface, ColorPalette.DisabledText, null, 64f, 18f);
+            Button micDisabled = UiFactory.CreateButton(drawer, "MicDisabled", "Ses Kanalı (Sonraki Aşama)", ColorPalette.DisabledSurface, ColorPalette.DisabledText, null, 64f, 18f);
             micDisabled.interactable = false;
             commDrawerPanel = drawer.gameObject;
             commDrawerPanel.SetActive(false);
@@ -578,7 +694,6 @@ namespace VakaOdasi.UI
             hudInteractLabel = hudInteractButton.GetComponentInChildren<UiLabel>();
             hudInteractButton.gameObject.SetActive(false);
 
-            // Sandalyeden ayağa kalkma düğmesi
             hudStandUpButton = UiFactory.CreateButton(rt, "StandUpBtn", "Ayağa Kalk (Boşluk / C)", ColorPalette.PalePetrol, ColorPalette.OffWhite, () => explorationController?.StandUpFromChair(), 68f, 19f);
             RectTransform standRt = hudStandUpButton.GetComponent<RectTransform>();
             standRt.anchorMin = new Vector2(0.5f, 0f);
@@ -587,7 +702,6 @@ namespace VakaOdasi.UI
             standRt.anchoredPosition = new Vector2(0f, 66f);
             hudStandUpButton.gameObject.SetActive(false);
 
-            // Sağ üst yardımcı kontroller: Fare Bakışı Kilitle (WebGL/Masaüstü) ve 3. Şahıs Dış Görünüm Doğrulama
             hudMouseLockButton = UiFactory.CreateButton(rt, "MouseLookLockBtn", "Fare Bakışı (L)", ColorPalette.CharcoalPanel, ColorPalette.OffWhite, ToggleMouseLookLock, 60f, 17f);
             RectTransform mlRt = hudMouseLockButton.GetComponent<RectTransform>();
             mlRt.anchorMin = new Vector2(1f, 1f);
@@ -633,7 +747,7 @@ namespace VakaOdasi.UI
 
             UserSettingsData current = compositionRoot.Services.SettingsStore.Current;
 
-            UiLabel pauseBadge = UiFactory.CreateText(body, "PauseBadge", "Oyun duraklatıldı · Değişiklikler cihazda saklanır.", 19f, ColorPalette.Brass);
+            UiLabel pauseBadge = UiFactory.CreateText(body, "PauseBadge", "Değişiklikler cihazda saklanır. Canlı odada oturum saati sunucuda işlemeye devam eder.", 19f, ColorPalette.Brass);
             pauseBadge.gameObject.AddComponent<LayoutElement>().minHeight = 28f;
             settingsTitlePauseBadge = pauseBadge.gameObject;
 
@@ -660,30 +774,56 @@ namespace VakaOdasi.UI
 
             UiFactory.CreateText(body, "GlyphCheck", $"Türkçe Glif Doğrulama: {TurkishTextUtility.RequiredTurkishGlyphs}", 17f, ColorPalette.MutedOffWhite).gameObject.AddComponent<LayoutElement>().minHeight = 28f;
 
-            settingsReturnMenuButton = UiFactory.CreateButton(body, "ReturnMainMenuBtn", "Odadan Çık ve Ana Menüye Dön", ColorPalette.WarningBurgundy, ColorPalette.OffWhite, () => OpenModal(leaveConfirmPanel), 72f, 21f);
+            settingsReturnMenuButton = UiFactory.CreateButton(body, "ReturnMainMenuBtn", "Odadan Ayrıl ve Ana Menüye Dön", ColorPalette.WarningBurgundy, ColorPalette.OffWhite, () => OpenModal(leaveConfirmPanel), 72f, 21f);
             settingsPausePanel.SetActive(false);
         }
 
         private void BuildReconnectAndTimeUpPanels()
         {
-            RectTransform rec = CreateModalFrame("ReconnectPreviewPanel", "YENİDEN BAĞLANILIYOR · ÖNİZLEME", out Transform recBody);
+            RectTransform rec = CreateModalFrame("ReconnectPreviewPanel", "BAĞLANTI KESİLDİ · YENİDEN BAĞLANILIYOR", out Transform recBody);
             reconnectPreviewPanel = rec.gameObject;
-            UiFactory.CreateText(recBody, "RecText", "Oda bağlantısı geçici olarak kesildi. Bağlantı yeniden kurulmaya çalışılıyor…\n\n(Aşama 1 tasarım önizlemesi — canlı ağ isteği gönderilmez.)", 22f, ColorPalette.OffWhite).gameObject.AddComponent<LayoutElement>().minHeight = 120f;
-            UiFactory.CreateButton(recBody, "RecClose", "Önizlemeyi Kapat", ColorPalette.Brass, ColorPalette.Charcoal, () => PopTopModal(), 72f, 22f);
+            reconnectStatusLabel = UiFactory.CreateText(recBody, "RecText", "Sunucu bağlantısı kesildi. Elinizdeki belge 15 sn sonra güvenli yerine döner; koltuğunuz ve karakteriniz 120 sn boyunca korunur.", 21f, ColorPalette.OffWhite);
+            reconnectStatusLabel.gameObject.AddComponent<LayoutElement>().minHeight = 110f;
+
+            GameObject recBtns = new GameObject("RecButtons", typeof(RectTransform), typeof(HorizontalLayoutGroup), typeof(LayoutElement));
+            recBtns.transform.SetParent(recBody, false);
+            recBtns.GetComponent<LayoutElement>().minHeight = 72f;
+            HorizontalLayoutGroup rHlg = recBtns.GetComponent<HorizontalLayoutGroup>();
+            rHlg.spacing = 14f;
+            rHlg.childControlWidth = true;
+            rHlg.childForceExpandWidth = true;
+
+            UiFactory.CreateButton(recBtns.transform, "RetryReconnectBtn", "Yeniden Bağlan", ColorPalette.Brass, ColorPalette.Charcoal, () =>
+            {
+                if (networkClient != null && networkClient.CanReconnect)
+                {
+                    networkClient.ConnectToServer(compositionRoot.Services.SettingsStore.Current.Nickname);
+                }
+                else
+                {
+                    PopTopModal();
+                }
+            }, 68f, 21f);
+
+            UiFactory.CreateButton(recBtns.transform, "LeaveOnDisconnectBtn", "Ana Menüye Dön", ColorPalette.WarningBurgundy, ColorPalette.OffWhite, ReturnToMainMenuConfirmed, 68f, 21f);
             reconnectPreviewPanel.SetActive(false);
 
-            RectTransform tup = CreateModalFrame("TimeUpPreviewPanel", "OTURUM SÜRESİ DOLDU · ÖNİZLEME", out Transform tupBody);
+            // Aşama 3: "Dosya düştü" süre sonu ekranı
+            RectTransform tup = CreateModalFrame("TimeUpPreviewPanel", "DOSYA DÜŞTÜ", out Transform tupBody);
             timeUpPreviewPanel = tup.gameObject;
-            UiFactory.CreateText(tupBody, "TupText", "Soruşturma süresi tamamlandı. Ekip notları ve dosya durumu kilitlendi.\n\n(Aşama 1 tasarım önizlemesi — serbest keşifte sayaç yoktur.)", 22f, ColorPalette.OffWhite).gameObject.AddComponent<LayoutElement>().minHeight = 120f;
-            UiFactory.CreateButton(tupBody, "TupClose", "Önizlemeyi Kapat", ColorPalette.Brass, ColorPalette.Charcoal, () => PopTopModal(), 72f, 22f);
+            expiredHeaderTitleLabel = UiFactory.CreateText(tupBody, "ExpiredHeadline", "Dosya düştü", 34f, ColorPalette.WarningBurgundy, UiTextAlign.MiddleLeft, true);
+            expiredHeaderTitleLabel.gameObject.AddComponent<LayoutElement>().minHeight = 48f;
+            expiredReasonLabel = UiFactory.CreateText(tupBody, "TupText", "Soruşturma için tanınan süre doldu. Sunucu yeni işlemleri reddetti, belge kilitlerini kapattı ve odayı listeden çıkardı.", 21f, ColorPalette.OffWhite);
+            expiredReasonLabel.gameObject.AddComponent<LayoutElement>().minHeight = 110f;
+            UiFactory.CreateButton(tupBody, "TupReturnMenu", "Ana Menüye Dön", ColorPalette.Brass, ColorPalette.Charcoal, ReturnToMainMenuConfirmed, 72f, 22f);
             timeUpPreviewPanel.SetActive(false);
         }
 
         private void BuildLeaveConfirmPanel()
         {
-            RectTransform panel = CreateModalFrame("LeaveConfirmPanel", "ODADAN ÇIKILSIN MI?", out Transform body);
+            RectTransform panel = CreateModalFrame("LeaveConfirmPanel", "ODADAN AYRILINSIN MI?", out Transform body);
             leaveConfirmPanel = panel.gameObject;
-            UiFactory.CreateText(body, "ConfirmDesc", "Keşif modundan çıkıp ana menüye dönmek istediğinize emin misiniz?", 22f, ColorPalette.OffWhite).gameObject.AddComponent<LayoutElement>().minHeight = 64f;
+            UiFactory.CreateText(body, "ConfirmDesc", "Bilinçli ayrılmada elinizdeki belge, koltuğunuz ve karakteriniz derhal serbest bırakılır. Ana menüye dönmek istiyor musunuz?", 21f, ColorPalette.OffWhite).gameObject.AddComponent<LayoutElement>().minHeight = 64f;
 
             GameObject row = new GameObject("ConfirmRow", typeof(RectTransform), typeof(HorizontalLayoutGroup), typeof(LayoutElement));
             row.transform.SetParent(body, false);
@@ -694,7 +834,7 @@ namespace VakaOdasi.UI
             hlg.childForceExpandWidth = true;
 
             UiFactory.CreateButton(row.transform, "CancelLeave", "Odada Kal", ColorPalette.PalePetrol, ColorPalette.OffWhite, () => PopTopModal(), 72f, 22f);
-            UiFactory.CreateButton(row.transform, "ConfirmLeave", "Ana Menüye Dön", ColorPalette.WarningBurgundy, ColorPalette.OffWhite, ReturnToMainMenuConfirmed, 72f, 22f);
+            UiFactory.CreateButton(row.transform, "ConfirmLeave", "Ayrıl ve Ana Menüye Dön", ColorPalette.WarningBurgundy, ColorPalette.OffWhite, ReturnToMainMenuConfirmed, 72f, 22f);
 
             leaveConfirmPanel.SetActive(false);
         }
@@ -703,42 +843,19 @@ namespace VakaOdasi.UI
         {
             RectTransform panel = CreateModalFrame("DeveloperPreviewPanel", "GELİŞTİRİCİ ÖNİZLEME MENÜSÜ (ÜRETİME GİRMEZ)", out Transform body);
             devPreviewPanel = panel.gameObject;
-            UiFactory.CreateText(body, "DevNote", "Bu menü yalnızca Editor veya Development Build derlemelerinde aktiftir. Normalde ulaşılamayan ekran durumlarını test eder.", 19f, ColorPalette.Brass).gameObject.AddComponent<LayoutElement>().minHeight = 48f;
+            UiFactory.CreateText(body, "DevNote", "Bu menü yalnızca Editor veya Development Build derlemelerinde aktiftir.", 18f, ColorPalette.Brass).gameObject.AddComponent<LayoutElement>().minHeight = 36f;
 
-            UiFactory.CreateButton(body, "DevOpenLobby", "Bekleme Odası Önizlemesi", ColorPalette.CharcoalElevated, ColorPalette.OffWhite, OpenLobbyPreview, 68f, 20f);
-            UiFactory.CreateButton(body, "DevOpenChar", "Karakter Seçimi (Dolu Karakter Testli)", ColorPalette.CharcoalElevated, ColorPalette.OffWhite, () => OpenCharacterSelection(true), 68f, 20f);
-            UiFactory.CreateButton(body, "DevOpenReconnect", "Yeniden Bağlanma Ekranı Önizlemesi", ColorPalette.CharcoalElevated, ColorPalette.OffWhite, () => OpenModal(reconnectPreviewPanel), 68f, 20f);
-            UiFactory.CreateButton(body, "DevOpenTimeUp", "Süre Sonu Ekranı Önizlemesi", ColorPalette.CharcoalElevated, ColorPalette.OffWhite, () => OpenModal(timeUpPreviewPanel), 68f, 20f);
-            UiFactory.CreateButton(body, "DevOpenTv", "TV Test Oynatıcısı (Tam Ekran)", ColorPalette.CharcoalElevated, ColorPalette.OffWhite, () =>
-            {
-                if (explorationController != null && explorationController.OfficeTv != null)
-                {
-                    explorationController.OfficeTv.SetPower(true);
-                    HandleTvOpened(explorationController.OfficeTv);
-                }
-            }, 64f, 19f);
-
-            UiFactory.CreateButton(body, "DevCycleTestActorChar", "Aşama 2: Test Dedektifi Karakterini Değiştir (12 Karakter)", ColorPalette.PalePetrol, ColorPalette.OffWhite, () =>
-            {
-                explorationController?.RemoteTestActor?.NextCharacter();
-            }, 64f, 19f);
-
-            UiFactory.CreateButton(body, "DevCycleTestActorPose", "Aşama 2: Test Dedektifi Animasyonunu Değiştir (Yürü/Al/Tut/Oku/Bırak)", ColorPalette.PalePetrol, ColorPalette.OffWhite, () =>
-            {
-                explorationController?.RemoteTestActor?.CycleDemoPose();
-            }, 64f, 19f);
-
-            UiFactory.CreateButton(body, "DevNewSessionNotes", "Aşama 2: Yeni Oda Oturumu Başlat (Notlar Taşınmaz Testi)", ColorPalette.CharcoalElevated, ColorPalette.Brass, () =>
+            UiFactory.CreateButton(body, "DevOpenLobby", "Yerel Bekleme Odası Önizlemesi", ColorPalette.CharcoalElevated, ColorPalette.OffWhite, OpenOfflineLobbyPreview, 62f, 19f);
+            UiFactory.CreateButton(body, "DevOpenChar", "Karakter Seçimi (Dolu Karakter Testli)", ColorPalette.CharcoalElevated, ColorPalette.OffWhite, () => OpenCharacterSelection(true), 62f, 19f);
+            UiFactory.CreateButton(body, "DevOpenReconnect", "Yeniden Bağlanma Ekranı Önizlemesi", ColorPalette.CharcoalElevated, ColorPalette.OffWhite, () => OpenModal(reconnectPreviewPanel), 62f, 19f);
+            UiFactory.CreateButton(body, "DevOpenTimeUp", "Dosya Düştü (Süre Sonu) Ekranı Önizlemesi", ColorPalette.CharcoalElevated, ColorPalette.OffWhite, () => OpenModal(timeUpPreviewPanel), 62f, 19f);
+            UiFactory.CreateButton(body, "DevCycleTestActorChar", "Aşama 2: Test Dedektifi Karakterini Değiştir (12 Karakter)", ColorPalette.PalePetrol, ColorPalette.OffWhite, () => explorationController?.RemoteTestActor?.NextCharacter(), 62f, 19f);
+            UiFactory.CreateButton(body, "DevCycleTestActorPose", "Aşama 2: Test Dedektifi Animasyonunu Değiştir", ColorPalette.PalePetrol, ColorPalette.OffWhite, () => explorationController?.RemoteTestActor?.CycleDemoPose(), 62f, 19f);
+            UiFactory.CreateButton(body, "DevNewSessionNotes", "Yeni Oda Oturumu Başlat (Not İzolasyonu Testi)", ColorPalette.CharcoalElevated, ColorPalette.Brass, () =>
             {
                 compositionRoot?.Services?.AnnotationStore?.StartNewSession($"session_{Guid.NewGuid():N}");
                 PopTopModal();
-            }, 64f, 19f);
-
-            UiFactory.CreateButton(body, "DevStaleEpochTest", "Aşama 2: TEST BELGESİ A Sahiplik Dönemini İlerlet (Eski Sahiplik Reddi Testi)", ColorPalette.WarningBurgundy, ColorPalette.OffWhite, () =>
-            {
-                compositionRoot?.Services?.EvidenceService?.AdvanceOwnershipEpoch("test_doc_a");
-                PopTopModal();
-            }, 64f, 18f);
+            }, 62f, 18f);
 
             devPreviewPanel.SetActive(false);
         }
@@ -746,20 +863,20 @@ namespace VakaOdasi.UI
         private RectTransform CreateModalFrame(string name, string headerTitle, out Transform bodyContainer)
         {
             RectTransform overlay = UiFactory.CreatePanel(safeAreaRoot, name, new Color(0.05f, 0.06f, 0.07f, 0.88f), Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
-            RectTransform card = UiFactory.CreatePanel(overlay, "Card", ColorPalette.Charcoal, new Vector2(0.10f, 0.07f), new Vector2(0.90f, 0.93f), Vector2.zero, Vector2.zero);
+            RectTransform card = UiFactory.CreatePanel(overlay, "Card", ColorPalette.Charcoal, new Vector2(0.09f, 0.06f), new Vector2(0.91f, 0.94f), Vector2.zero, Vector2.zero);
 
-            RectTransform header = UiFactory.CreatePanel(card, "Header", ColorPalette.CharcoalElevated, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, -80f), Vector2.zero);
-            UiLabel title = UiFactory.CreateText(header, "Title", headerTitle, 25f, ColorPalette.OffWhite, UiTextAlign.MiddleLeft, true);
+            RectTransform header = UiFactory.CreatePanel(card, "Header", ColorPalette.CharcoalElevated, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, -76f), Vector2.zero);
+            UiLabel title = UiFactory.CreateText(header, "Title", headerTitle, 24f, ColorPalette.OffWhite, UiTextAlign.MiddleLeft, true);
             title.rectTransform.anchorMin = Vector2.zero;
             title.rectTransform.anchorMax = Vector2.one;
             title.rectTransform.offsetMin = new Vector2(26f, 0f);
             title.rectTransform.offsetMax = new Vector2(-150f, 0f);
 
-            Button closeBtn = UiFactory.CreateButton(header, "CloseBtn", "Kapat", ColorPalette.Charcoal, ColorPalette.OffWhite, () => PopTopModal(), 58f, 20f);
+            Button closeBtn = UiFactory.CreateButton(header, "CloseBtn", "Kapat", ColorPalette.Charcoal, ColorPalette.OffWhite, () => PopTopModal(), 56f, 19f);
             RectTransform cRt = closeBtn.GetComponent<RectTransform>();
             cRt.anchorMin = new Vector2(1f, 0.5f);
             cRt.anchorMax = new Vector2(1f, 0.5f);
-            cRt.sizeDelta = new Vector2(126f, 58f);
+            cRt.sizeDelta = new Vector2(126f, 56f);
             cRt.anchoredPosition = new Vector2(-78f, 0f);
 
             GameObject bodyGo = new GameObject("Body", typeof(RectTransform), typeof(VerticalLayoutGroup));
@@ -767,11 +884,11 @@ namespace VakaOdasi.UI
             RectTransform bRt = bodyGo.GetComponent<RectTransform>();
             bRt.anchorMin = Vector2.zero;
             bRt.anchorMax = Vector2.one;
-            bRt.offsetMin = new Vector2(28f, 24f);
-            bRt.offsetMax = new Vector2(-28f, -96f);
+            bRt.offsetMin = new Vector2(28f, 22f);
+            bRt.offsetMax = new Vector2(-28f, -90f);
 
             VerticalLayoutGroup vlg = bodyGo.GetComponent<VerticalLayoutGroup>();
-            vlg.spacing = 14f;
+            vlg.spacing = 12f;
             vlg.childControlWidth = true;
             vlg.childControlHeight = false;
             vlg.childForceExpandHeight = false;
@@ -779,6 +896,239 @@ namespace VakaOdasi.UI
             bodyContainer = bodyGo.transform;
             return overlay;
         }
+
+        // === AŞAMA 3 CANLI AĞ İŞLEYİCİLERİ ===
+
+        private void EnsureConnectedAndExecute(string serverUrl, Action onReady)
+        {
+            if (networkClient == null) return;
+            networkClient.ServerUrl = serverUrl;
+
+            if (networkClient.IsAuthenticated)
+            {
+                onReady?.Invoke();
+                return;
+            }
+
+            pendingActionAfterConnect = onReady;
+            networkClient.ConnectToServer(compositionRoot.Services.SettingsStore.Current.Nickname);
+        }
+
+        private void CreateLiveRoomClicked()
+        {
+            if (createRoomIsPrivate && string.IsNullOrWhiteSpace(createPasswordInput.text))
+            {
+                createStatusText.text = "Özel oda için şifre belirlemelisiniz.";
+                createStatusText.color = ColorPalette.WarningBurgundy;
+                return;
+            }
+
+            createStatusText.text = "Sunucuya bağlanılıyor ve oda oluşturuluyor...";
+            createStatusText.color = ColorPalette.Brass;
+
+            string pwd = createRoomIsPrivate ? createPasswordInput.text : string.Empty;
+            string prefChar = compositionRoot.Services.SettingsStore.Current.SelectedCharacterId;
+
+            EnsureConnectedAndExecute(createServerUrlInput.text, () =>
+            {
+                networkClient.RequestCreateRoom(!createRoomIsPrivate, pwd, createMaxPlayers, "stage3_protocol_check", createDurationSeconds, prefChar);
+                createPasswordInput.text = string.Empty;
+            });
+        }
+
+        private void JoinLiveRoomByCodeClicked()
+        {
+            JoinValidationResult localCheck = JoinCodeValidator.Validate(joinCodeInput.text, joinPasswordInput.text, false);
+            if (!localCheck.IsValid)
+            {
+                joinStatusText.text = localCheck.Message;
+                joinStatusText.color = ColorPalette.WarningBurgundy;
+                return;
+            }
+
+            joinStatusText.text = "Sunucuya bağlanılıyor...";
+            joinStatusText.color = ColorPalette.Brass;
+            string code = joinCodeInput.text.Trim().ToUpperInvariant();
+            string pwd = joinPasswordInput.text;
+            string prefChar = compositionRoot.Services.SettingsStore.Current.SelectedCharacterId;
+
+            EnsureConnectedAndExecute(joinServerUrlInput.text, () =>
+            {
+                networkClient.RequestJoinRoom(code, pwd, prefChar);
+                joinPasswordInput.text = string.Empty;
+            });
+        }
+
+        private void RequestLivePublicRooms()
+        {
+            if (networkClient == null)
+            {
+                RefreshPublicRoomsList();
+                return;
+            }
+
+            publicRoomsEmptyText.text = "Açık odalar sunucudan sorgulanıyor...";
+            publicRoomsEmptyText.gameObject.SetActive(true);
+            EnsureConnectedAndExecute(publicServerUrlInput != null ? publicServerUrlInput.text : networkClient.ServerUrl, () =>
+            {
+                networkClient.RequestPublicRooms(publicRoomsJoinableOnly);
+            });
+        }
+
+        private void HandleNetAuthenticated()
+        {
+            if (reconnectPreviewPanel != null && reconnectPreviewPanel.activeSelf)
+            {
+                PopTopModal();
+            }
+
+            Action act = pendingActionAfterConnect;
+            pendingActionAfterConnect = null;
+            act?.Invoke();
+        }
+
+        private void HandleNetConnectionLost(string reason)
+        {
+            pendingActionAfterConnect = null;
+            if (createRoomPanel != null && createRoomPanel.activeSelf && createStatusText != null)
+            {
+                createStatusText.text = $"Sunucuya ulaşılamadı ({reason}). Bağımsız sunucu sürecinin çalıştığından emin olun.";
+                createStatusText.color = ColorPalette.WarningBurgundy;
+            }
+            if (joinCodePanel != null && joinCodePanel.activeSelf && joinStatusText != null)
+            {
+                joinStatusText.text = $"Sunucuya ulaşılamadı ({reason}).";
+                joinStatusText.color = ColorPalette.WarningBurgundy;
+            }
+            if (publicRoomsPanel != null && publicRoomsPanel.activeSelf && publicRoomsEmptyText != null)
+            {
+                publicRoomsEmptyText.text = $"Sunucuya ulaşılamadı ({reason}). Yerel keşif çevrim dışı kullanılabilir.";
+                RefreshPublicRoomsList();
+            }
+
+            if (networkClient != null && networkClient.CanReconnect && explorationController != null && explorationController.IsInExplorationMode)
+            {
+                OpenModal(reconnectPreviewPanel);
+            }
+        }
+
+        private void HandleNetPublicRooms(List<PublicRoomListingDto> rooms)
+        {
+            livePublicRooms = rooms ?? new List<PublicRoomListingDto>();
+            publicRoomsEmptyText.text = "Şu anda katılınabilir açık oda yok.";
+            RefreshPublicRoomsList();
+        }
+
+        private void HandleNetRoomJoinResult(RoomJoinResultPayload res)
+        {
+            if (res == null) return;
+            if (!res.success)
+            {
+                string err = string.IsNullOrEmpty(res.genericErrorMessage) ? AuthoritativeRoomServerEngine.GenericJoinErrorMessage : res.genericErrorMessage;
+                if (joinCodePanel != null && joinCodePanel.activeSelf)
+                {
+                    joinStatusText.text = err;
+                    joinStatusText.color = ColorPalette.WarningBurgundy;
+                }
+                if (createRoomPanel != null && createRoomPanel.activeSelf)
+                {
+                    createStatusText.text = err;
+                    createStatusText.color = ColorPalette.WarningBurgundy;
+                }
+                return;
+            }
+
+            isLobbyInLiveNetworkMode = true;
+            if (res.snapshot != null && res.snapshot.phase == RoomLifecyclePhase.InProgress)
+            {
+                StartLiveRoomExploration();
+            }
+            else
+            {
+                ClearModals();
+                RefreshLobbySeats();
+                OpenModal(lobbyPreviewPanel);
+            }
+        }
+
+        private void HandleNetSelectCharacterResult(SelectCharacterResultPayload res)
+        {
+            if (res == null) return;
+            if (!res.success)
+            {
+                if (lobbyFeedbackText != null)
+                {
+                    lobbyFeedbackText.text = $"Karakter seçilemedi ({res.message}). Mevcut karakteriniz korundu.";
+                    lobbyFeedbackText.color = ColorPalette.WarningBurgundy;
+                }
+            }
+            else
+            {
+                UpdateSetting(s => s.SelectedCharacterId = res.committedCharacterId);
+                RefreshProfileCharacterVisual(res.committedCharacterId);
+                if (lobbyFeedbackText != null)
+                {
+                    lobbyFeedbackText.text = "Karakter seçimi sunucu tarafından onaylandı.";
+                    lobbyFeedbackText.color = ColorPalette.Brass;
+                }
+            }
+            RefreshLobbySeats();
+        }
+
+        private void HandleNetStartSessionResult(StartSessionResultPayload res)
+        {
+            if (res == null) return;
+            if (!res.success && lobbyFeedbackText != null)
+            {
+                lobbyFeedbackText.text = res.message;
+                lobbyFeedbackText.color = ColorPalette.WarningBurgundy;
+            }
+        }
+
+        private void HandleNetRoomSnapshot(RoomStateSnapshotDto snap)
+        {
+            if (snap == null) return;
+
+            if (snap.phase == RoomLifecyclePhase.InProgress && explorationController != null && !explorationController.IsInExplorationMode)
+            {
+                StartLiveRoomExploration();
+                return;
+            }
+
+            if (lobbyPreviewPanel != null && lobbyPreviewPanel.activeSelf && isLobbyInLiveNetworkMode)
+            {
+                RefreshLobbySeats();
+            }
+        }
+
+        private void HandleNetTimeWarning(SessionTimeWarningPayload warn)
+        {
+            if (warn == null) return;
+            ShowHudSilentNotice(warn.silentNotice);
+        }
+
+        private void HandleNetSessionExpired(SessionExpiredPayload exp)
+        {
+            if (exp == null) return;
+            ClearModals();
+            if (expiredHeaderTitleLabel != null) expiredHeaderTitleLabel.text = string.IsNullOrEmpty(exp.title) ? "Dosya düştü" : exp.title;
+            if (expiredReasonLabel != null)
+            {
+                string solNote = exp.revealSolution ? "\n\nÇözüm özeti gösterimi bu dava için açık." : "\n\nBu davada otomatik çözüm gösterimi kapalıdır.";
+                expiredReasonLabel.text = exp.reason + solNote;
+            }
+            OpenModal(timeUpPreviewPanel);
+        }
+
+        private void ShowHudSilentNotice(string msg)
+        {
+            if (string.IsNullOrEmpty(msg) || hudSilentNoticeBar == null || hudSilentNoticeLabel == null) return;
+            hudSilentNoticeLabel.text = msg;
+            hudSilentNoticeBar.SetActive(true);
+            hudSilentNoticeHideAt = Time.unscaledTime + 5.5f;
+        }
+
+        // === EKRAN AKIŞI METOTLARI ===
 
         private void ShowMainMenu()
         {
@@ -788,7 +1138,21 @@ namespace VakaOdasi.UI
             if (corkboardOverlayPanel != null) corkboardOverlayPanel.SetActive(false);
         }
 
-        private void StartRoomExploration()
+        private void StartOfflineExploration()
+        {
+            if (networkClient != null && networkClient.IsInRoom)
+            {
+                networkClient.RequestLeaveRoomIntentional();
+            }
+            isLobbyInLiveNetworkMode = false;
+            ClearModals();
+            if (mainMenuPanel != null) mainMenuPanel.SetActive(false);
+            if (hudPanel != null) hudPanel.SetActive(true);
+            if (commDrawerPanel != null) commDrawerPanel.SetActive(false);
+            explorationController?.EnterExploration();
+        }
+
+        private void StartLiveRoomExploration()
         {
             ClearModals();
             if (mainMenuPanel != null) mainMenuPanel.SetActive(false);
@@ -799,6 +1163,7 @@ namespace VakaOdasi.UI
 
         private void ReturnToMainMenuConfirmed()
         {
+            isLobbyInLiveNetworkMode = false;
             ClearModals();
             explorationController?.ExitToMainMenu();
             ShowMainMenu();
@@ -882,6 +1247,11 @@ namespace VakaOdasi.UI
 
             if (modalStack.Count > 0)
             {
+                if (modalStack.Peek() == lobbyPreviewPanel && isLobbyInLiveNetworkMode)
+                {
+                    LeaveLobbyClicked();
+                    return;
+                }
                 PopTopModal();
                 return;
             }
@@ -927,14 +1297,32 @@ namespace VakaOdasi.UI
         private void SaveProfile()
         {
             UpdateSetting(s => s.Nickname = profileNicknameInput.text);
-            profileFeedbackText.text = "Yerel profil cihaza kaydedildi.";
+            profileFeedbackText.text = "Profil kaydedildi.";
         }
 
-        private void OpenCharacterSelection(bool includeSimulatedReserved)
+        private void OpenCharacterSelection(bool fromLobby)
         {
             UserSettingsData s = compositionRoot.Services.SettingsStore.Current;
+            string currentCharId = s.SelectedCharacterId;
             var reserved = new Dictionary<string, string>();
-            if (includeSimulatedReserved && lobbySimulateBusyAndUnready)
+
+            if (fromLobby && isLobbyInLiveNetworkMode && networkClient != null && networkClient.LatestSnapshot != null)
+            {
+                RoomStateSnapshotDto snap = networkClient.LatestSnapshot;
+                for (int i = 0; i < snap.members.Count; i++)
+                {
+                    RoomMemberStateDto m = snap.members[i];
+                    if (m.memberId == networkClient.LocalMemberId)
+                    {
+                        currentCharId = m.characterId;
+                    }
+                    else if (!string.IsNullOrEmpty(m.characterId))
+                    {
+                        reserved[m.characterId] = m.nickname;
+                    }
+                }
+            }
+            else if (fromLobby && lobbySimulateBusyAndUnready)
             {
                 LobbySeatPreview[] seats = DeveloperPreviewData.CreateSampleLobbySeats(s.Nickname, s.SelectedCharacterId, true);
                 for (int i = 0; i < seats.Length; i++)
@@ -946,7 +1334,7 @@ namespace VakaOdasi.UI
                 }
             }
 
-            characterSelectionPanel.Open(s.SelectedCharacterId, reserved);
+            characterSelectionPanel.Open(currentCharId, reserved);
             GameObject panelGo = safeAreaRoot.Find("CharacterSelectionPanel")?.gameObject;
             if (panelGo != null)
             {
@@ -957,19 +1345,29 @@ namespace VakaOdasi.UI
 
         private void HandleCharacterConfirmed(string characterId)
         {
-            UpdateSetting(s => s.SelectedCharacterId = characterId);
-            RefreshProfileCharacterVisual(characterId);
-            RefreshLobbySeats();
             if (modalStack.Count > 0 && modalStack.Peek().name == "CharacterSelectionPanel")
             {
                 modalStack.Pop();
             }
+
+            if (isLobbyInLiveNetworkMode && networkClient != null && networkClient.IsInRoom)
+            {
+                // Canlı odada sunucuya atomik karakter seçim isteği gönderilir; onaylanana kadar eski seçim sunucuda korunur
+                networkClient.RequestSelectCharacter(characterId);
+                return;
+            }
+
+            UpdateSetting(s => s.SelectedCharacterId = characterId);
+            RefreshProfileCharacterVisual(characterId);
+            RefreshLobbySeats();
         }
 
         private void SetCreateVisibility(bool isPrivate)
         {
             createRoomIsPrivate = isPrivate;
-            createVisibilityText.text = isPrivate ? "Oda türü: Özel (Şifreli)" : "Oda türü: Herkese Açık";
+            createVisibilityText.text = isPrivate
+                ? "Oda türü: Özel (Şifreli · Açık odalar aramasında görünmez)"
+                : "Oda türü: Herkese Açık (Genel listede görünür)";
             createPasswordGroup.SetActive(isPrivate);
         }
 
@@ -982,14 +1380,26 @@ namespace VakaOdasi.UI
         private void ChangeCreateCapacity(int delta)
         {
             createMaxPlayers = Mathf.Clamp(createMaxPlayers + delta, 2, 6);
-            createMaxPlayersText.text = $"Oyuncu Sınırı: {createMaxPlayers} kişi (En çok 6)";
+            createMaxPlayersText.text = $"Oyuncu Sınırı: {createMaxPlayers} kişi";
         }
 
-        private void ValidateJoinInput()
+        private void CycleCreateDuration()
         {
-            JoinValidationResult res = compositionRoot.Services.RoomService.ValidateJoinRequest(joinCodeInput.text, joinPasswordInput.text, false);
-            joinStatusText.text = res.Message;
-            joinStatusText.color = res.IsValid ? ColorPalette.Brass : ColorPalette.WarningBurgundy;
+            if (createDurationSeconds == 7200)
+            {
+                createDurationSeconds = 10800;
+                createDurationText.text = "Oturum Süresi: 3 Saat (10800 sn)";
+            }
+            else if (createDurationSeconds == 10800)
+            {
+                createDurationSeconds = 0;
+                createDurationText.text = "Oturum Süresi: Serbest Keşif (Süresiz)";
+            }
+            else
+            {
+                createDurationSeconds = 7200;
+                createDurationText.text = "Oturum Süresi: 2 Saat (7200 sn)";
+            }
         }
 
         private void ShowJoinPreviewState(JoinCodePreviewState state)
@@ -1006,41 +1416,117 @@ namespace VakaOdasi.UI
                 Destroy(publicRoomsListContent.GetChild(i).gameObject);
             }
 
-            IReadOnlyList<PublicRoomSampleRow> rows = (IsDevFeaturesEnabled && publicRoomsShowDevSamples)
-                ? (IReadOnlyList<PublicRoomSampleRow>)DeveloperPreviewData.CreateSamplePublicRooms()
-                : compositionRoot.Services.RoomService.GetPublicRooms();
-
             int shown = 0;
-            for (int i = 0; i < rows.Count; i++)
+
+            // 1. Canlı sunucudan gelen açık odalar
+            if (livePublicRooms != null)
             {
-                PublicRoomSampleRow r = rows[i];
-                if (publicRoomsJoinableOnly && !r.IsJoinable) continue;
-                shown++;
+                for (int i = 0; i < livePublicRooms.Count; i++)
+                {
+                    PublicRoomListingDto r = livePublicRooms[i];
+                    if (publicRoomsJoinableOnly && !r.isJoinable) continue;
+                    shown++;
+                    string capturedCode = r.roomCode;
+                    CreatePublicRoomRowUi(
+                        $"{r.caseTitle} [{r.roomCode}]",
+                        r.language,
+                        r.currentPlayers,
+                        r.maxPlayers,
+                        r.statusLabel,
+                        r.isJoinable,
+                        isSample: false,
+                        onJoin: () =>
+                        {
+                            string prefChar = compositionRoot.Services.SettingsStore.Current.SelectedCharacterId;
+                            networkClient?.RequestJoinRoom(capturedCode, string.Empty, prefChar);
+                        });
+                }
+            }
 
-                RectTransform rowRt = UiFactory.CreatePanel(publicRoomsListContent, $"RoomRow_{i}", ColorPalette.CharcoalElevated, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
-                rowRt.gameObject.AddComponent<LayoutElement>().minHeight = 76f;
-                HorizontalLayoutGroup hlg = rowRt.gameObject.AddComponent<HorizontalLayoutGroup>();
-                hlg.padding = new RectOffset(18, 18, 8, 8);
-                hlg.spacing = 12f;
-                hlg.childAlignment = TextAnchor.MiddleLeft;
-
-                UiFactory.CreateText(rowRt, "Case", r.CaseLabel, 19f, ColorPalette.OffWhite, UiTextAlign.MiddleLeft, true).gameObject.AddComponent<LayoutElement>().flexibleWidth = 2f;
-                UiFactory.CreateText(rowRt, "Lang", $"Dil: {r.Language}", 18f, ColorPalette.MutedOffWhite, UiTextAlign.Center).gameObject.AddComponent<LayoutElement>().minWidth = 96f;
-                UiFactory.CreateText(rowRt, "Cap", $"{r.CurrentPlayers}/{r.MaxPlayers}", 18f, ColorPalette.Brass, UiTextAlign.Center).gameObject.AddComponent<LayoutElement>().minWidth = 80f;
-                UiFactory.CreateText(rowRt, "St", r.StatusLabel, 18f, r.IsJoinable ? ColorPalette.OffWhite : ColorPalette.WarningBurgundy, UiTextAlign.Center).gameObject.AddComponent<LayoutElement>().minWidth = 150f;
-
-                Button joinBtn = UiFactory.CreateButton(rowRt, "JoinBtn", r.IsJoinable ? "Katıl (Örnek)" : "Dolu", r.IsJoinable ? ColorPalette.PalePetrol : ColorPalette.DisabledSurface, ColorPalette.OffWhite, null, 58f, 18f);
-                joinBtn.interactable = false;
-                joinBtn.GetComponent<LayoutElement>().minWidth = 165f;
+            // 2. Geliştirici örnek satırları (açıksa)
+            if (IsDevFeaturesEnabled && publicRoomsShowDevSamples)
+            {
+                PublicRoomSampleRow[] samples = DeveloperPreviewData.CreateSamplePublicRooms();
+                for (int i = 0; i < samples.Length; i++)
+                {
+                    PublicRoomSampleRow s = samples[i];
+                    if (publicRoomsJoinableOnly && !s.IsJoinable) continue;
+                    shown++;
+                    CreatePublicRoomRowUi(s.CaseLabel, s.Language, s.CurrentPlayers, s.MaxPlayers, s.StatusLabel, s.IsJoinable, isSample: true, onJoin: null);
+                }
             }
 
             publicRoomsEmptyText.gameObject.SetActive(shown == 0);
         }
 
-        private void OpenLobbyPreview()
+        private void CreatePublicRoomRowUi(string title, string lang, int cur, int max, string status, bool joinable, bool isSample, Action onJoin)
         {
+            RectTransform rowRt = UiFactory.CreatePanel(publicRoomsListContent, "RoomRow", ColorPalette.CharcoalElevated, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
+            rowRt.gameObject.AddComponent<LayoutElement>().minHeight = 72f;
+            HorizontalLayoutGroup hlg = rowRt.gameObject.AddComponent<HorizontalLayoutGroup>();
+            hlg.padding = new RectOffset(18, 18, 8, 8);
+            hlg.spacing = 12f;
+            hlg.childAlignment = TextAnchor.MiddleLeft;
+
+            UiFactory.CreateText(rowRt, "Case", title, 18f, ColorPalette.OffWhite, UiTextAlign.MiddleLeft, true).gameObject.AddComponent<LayoutElement>().flexibleWidth = 2f;
+            UiFactory.CreateText(rowRt, "Lang", $"Dil: {lang}", 17f, ColorPalette.MutedOffWhite, UiTextAlign.Center).gameObject.AddComponent<LayoutElement>().minWidth = 90f;
+            UiFactory.CreateText(rowRt, "Cap", $"{cur}/{max}", 18f, ColorPalette.Brass, UiTextAlign.Center).gameObject.AddComponent<LayoutElement>().minWidth = 76f;
+            UiFactory.CreateText(rowRt, "St", status, 17f, joinable ? ColorPalette.OffWhite : ColorPalette.WarningBurgundy, UiTextAlign.Center).gameObject.AddComponent<LayoutElement>().minWidth = 145f;
+
+            string btnText = isSample ? "Örnek" : (joinable ? "Katıl" : "Dolu");
+            Button joinBtn = UiFactory.CreateButton(rowRt, "JoinBtn", btnText, joinable && !isSample ? ColorPalette.Brass : ColorPalette.DisabledSurface, joinable && !isSample ? ColorPalette.Charcoal : ColorPalette.OffWhite, onJoin, 54f, 18f);
+            joinBtn.interactable = joinable && !isSample;
+            joinBtn.GetComponent<LayoutElement>().minWidth = 145f;
+        }
+
+        private void OpenOfflineLobbyPreview()
+        {
+            isLobbyInLiveNetworkMode = false;
+            lobbyLocalReady = true;
             RefreshLobbySeats();
             OpenModal(lobbyPreviewPanel);
+        }
+
+        private void ToggleLobbyReadyClicked()
+        {
+            if (isLobbyInLiveNetworkMode && networkClient != null && networkClient.IsInRoom && networkClient.LatestSnapshot != null)
+            {
+                bool currentReady = false;
+                for (int i = 0; i < networkClient.LatestSnapshot.members.Count; i++)
+                {
+                    if (networkClient.LatestSnapshot.members[i].memberId == networkClient.LocalMemberId)
+                    {
+                        currentReady = networkClient.LatestSnapshot.members[i].isReady;
+                        break;
+                    }
+                }
+                networkClient.RequestSetReady(!currentReady);
+                return;
+            }
+
+            lobbyLocalReady = !lobbyLocalReady;
+            RefreshLobbySeats();
+        }
+
+        private void LobbyPrimaryStartClicked()
+        {
+            if (isLobbyInLiveNetworkMode && networkClient != null && networkClient.IsInRoom)
+            {
+                networkClient.RequestStartSession();
+                return;
+            }
+
+            StartOfflineExploration();
+        }
+
+        private void LeaveLobbyClicked()
+        {
+            if (isLobbyInLiveNetworkMode && networkClient != null && networkClient.IsInRoom)
+            {
+                networkClient.RequestLeaveRoomIntentional();
+            }
+            isLobbyInLiveNetworkMode = false;
+            PopTopModal();
         }
 
         private void RefreshLobbySeats()
@@ -1049,6 +1535,78 @@ namespace VakaOdasi.UI
             for (int i = lobbySeatsContainer.childCount - 1; i >= 0; i--)
             {
                 Destroy(lobbySeatsContainer.GetChild(i).gameObject);
+            }
+
+            if (isLobbyInLiveNetworkMode && networkClient != null && networkClient.LatestSnapshot != null)
+            {
+                RoomStateSnapshotDto snap = networkClient.LatestSnapshot;
+                string durTxt = snap.durationSeconds <= 0 ? "Serbest" : $"{snap.durationSeconds / 60} dk";
+                string visTxt = snap.isPublic ? "Açık Oda" : "Özel Oda";
+                lobbyBadgeText.text = $"CANLI ODA · Kod: {snap.roomCode} · {visTxt} · Süre: {durTxt} · Oyuncu: {snap.members.Count}/{snap.maxPlayers}";
+
+                bool isLocalManager = snap.managerMemberId == networkClient.LocalMemberId;
+                bool allReady = snap.members.Count > 0;
+                for (int mIdx = 0; mIdx < snap.members.Count; mIdx++)
+                {
+                    if (!snap.members[mIdx].isReady || !snap.members[mIdx].isConnected) allReady = false;
+                }
+
+                if (lobbyStartOrExploreBtn != null)
+                {
+                    lobbyStartOrExploreBtn.interactable = isLocalManager && allReady;
+                    UiLabel startLbl = lobbyStartOrExploreBtn.GetComponentInChildren<UiLabel>();
+                    if (startLbl != null)
+                    {
+                        startLbl.text = isLocalManager
+                            ? (allReady ? "Soruşturmayı Başlat" : "Herkesin Hazır Olması Bekleniyor")
+                            : "Yöneticinin Başlatması Bekleniyor";
+                    }
+                }
+
+                for (int seat = 0; seat < 6; seat++)
+                {
+                    RoomMemberStateDto occupant = null;
+                    for (int k = 0; k < snap.members.Count; k++)
+                    {
+                        if (snap.members[k].seatIndex == seat) { occupant = snap.members[k]; break; }
+                    }
+
+                    bool lockedByCap = seat >= snap.maxPlayers;
+                    Color bg = occupant != null ? ColorPalette.CharcoalElevated : new Color(0.11f, 0.13f, 0.14f, 0.65f);
+                    RectTransform cell = UiFactory.CreatePanel(lobbySeatsContainer, $"LiveSeat_{seat}", bg, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
+                    VerticalLayoutGroup vlg = cell.gameObject.AddComponent<VerticalLayoutGroup>();
+                    vlg.padding = new RectOffset(14, 14, 10, 10);
+                    vlg.spacing = 4f;
+
+                    if (occupant != null)
+                    {
+                        string tags = (occupant.memberId == networkClient.LocalMemberId ? " (Siz)" : "") + (occupant.isManager ? " [Yönetici]" : "");
+                        UiFactory.CreateText(cell, "Name", occupant.nickname + tags, 18f, ColorPalette.OffWhite, UiTextAlign.MiddleLeft, true).gameObject.AddComponent<LayoutElement>().minHeight = 26f;
+
+                        DetectiveCharacterDefinition def = compositionRoot.Services.CharacterCatalog.GetById(occupant.characterId);
+                        string charName = def != null ? def.DisplayName : occupant.characterId;
+                        UiFactory.CreateText(cell, "Char", charName, 16f, ColorPalette.MutedOffWhite).gameObject.AddComponent<LayoutElement>().minHeight = 22f;
+
+                        string stTxt = !occupant.isConnected ? "Bağlantı koptu (120 sn korunuyor)" : (occupant.isReady ? "Hazır" : "Hazır Değil");
+                        Color stCol = occupant.isConnected && occupant.isReady ? ColorPalette.Brass : ColorPalette.WarningBurgundy;
+                        UiFactory.CreateText(cell, "Ready", stTxt, 15f, stCol, UiTextAlign.MiddleLeft, true).gameObject.AddComponent<LayoutElement>().minHeight = 22f;
+                    }
+                    else
+                    {
+                        string emptyTitle = lockedByCap ? $"Koltuk {seat + 1} · Kapalı" : $"Koltuk {seat + 1} · Boş";
+                        UiFactory.CreateText(cell, "Empty", emptyTitle, 18f, ColorPalette.DisabledText, UiTextAlign.MiddleLeft, true).gameObject.AddComponent<LayoutElement>().minHeight = 26f;
+                    }
+                }
+                return;
+            }
+
+            // Yerel Önizleme Modu
+            lobbyBadgeText.text = "YEREL ÖNİZLEME · Davet Kodu: YEREL-0000 · Mikrofon: Çevrim dışı";
+            if (lobbyStartOrExploreBtn != null)
+            {
+                lobbyStartOrExploreBtn.interactable = true;
+                UiLabel startLbl = lobbyStartOrExploreBtn.GetComponentInChildren<UiLabel>();
+                if (startLbl != null) startLbl.text = "Odayı Keşfet";
             }
 
             UserSettingsData s = compositionRoot.Services.SettingsStore.Current;

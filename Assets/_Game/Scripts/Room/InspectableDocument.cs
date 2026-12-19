@@ -19,13 +19,18 @@ namespace VakaOdasi.Room
         private Quaternion homeRotation;
         private Transform homeParent;
         private bool isPickedUp;
+        private string remoteHolderNickname = string.Empty;
         private Texture2D generatedTexture;
 
         public string InteractableId => documentId;
         public string DocumentTitle => documentTitle;
         public string DocumentNumber => documentNumber;
         public string LabelCode => labelCode;
-        public string ActionPrompt => isPickedUp ? "Belgeyi Bırak" : $"İncele: {documentTitle}";
+        public string RemoteHolderNickname => remoteHolderNickname;
+        public bool IsHeldByRemotePlayer => !string.IsNullOrEmpty(remoteHolderNickname);
+        public string ActionPrompt => isPickedUp
+            ? "Belgeyi Bırak"
+            : (IsHeldByRemotePlayer ? $"Bu belgeyi {remoteHolderNickname} inceliyor" : $"İncele: {documentTitle}");
         public float MaxInteractDistance => maxInteractDistance;
         public int FocusPriority => focusPriority;
         public Transform FocusPoint => transform;
@@ -116,6 +121,21 @@ namespace VakaOdasi.Room
             transform.SetParent(homeParent, false);
             transform.localPosition = homePosition;
             transform.localRotation = homeRotation;
+            if (paperRenderer != null)
+            {
+                paperRenderer.enabled = string.IsNullOrEmpty(remoteHolderNickname);
+            }
+        }
+
+        public void SetRemoteHolderState(string holderNickname)
+        {
+            remoteHolderNickname = holderNickname ?? string.Empty;
+            if (!isPickedUp && paperRenderer != null)
+            {
+                // Başka bir oyuncu belgeyi eline aldığında masadaki fiziksel kopyası gizlenir (o oyuncunun elinde görünür),
+                // ancak collider yerinde kalır ki tıklayan kişi "Bu belgeyi Deniz inceliyor" mesajını görsün.
+                paperRenderer.enabled = string.IsNullOrEmpty(remoteHolderNickname);
+            }
         }
     }
 }

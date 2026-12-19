@@ -45,6 +45,7 @@
 *.unitypackage
 *.app
 crashlytics-build.properties
+/[Ss]erver[Tt]ools/[Bb]in/
 
 # OS files
 .DS_Store

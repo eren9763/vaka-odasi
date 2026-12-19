@@ -4,6 +4,7 @@ using VakaOdasi.Audio;
 using VakaOdasi.Core;
 using VakaOdasi.Data;
 using VakaOdasi.Interaction;
+using VakaOdasi.Networking;
 using VakaOdasi.Player;
 
 namespace VakaOdasi.Room
@@ -11,6 +12,8 @@ namespace VakaOdasi.Room
     public sealed class RoomExplorationController : MonoBehaviour
     {
         [SerializeField] private AppCompositionRoot compositionRoot;
+        [SerializeField] private VakaOdasiNetworkClient networkClient;
+        [SerializeField] private RemoteNetworkPlayersPresenter remotePlayersPresenter;
         [SerializeField] private FirstPersonMotor playerMotor;
         [SerializeField] private RoomCameraDirector cameraDirector;
         [SerializeField] private InteractionScanner interactionScanner;
@@ -27,6 +30,8 @@ namespace VakaOdasi.Room
         private OfficeChairInteractable currentlyOccupiedChair;
         private DetectiveHumanoidRig localPlayerBodyRig;
         private bool isInExplorationMode;
+        private bool awaitingServerEvidenceAck;
+        private float nextPoseSendTime;
 
         public bool IsInExplorationMode => isInExplorationMode;
         public bool IsInspectingDocument => currentlyHeldDocument != null;
@@ -38,6 +43,7 @@ namespace VakaOdasi.Room
         public InteractionScanner InteractionScanner => interactionScanner;
         public RoomCameraDirector CameraDirector => cameraDirector;
         public FirstPersonMotor PlayerMotor => playerMotor;
+        public VakaOdasiNetworkClient NetworkClient => networkClient;
 
         public event Action<InspectableDocument> OnDocumentInspectionOpened;
         public event Action OnDocumentInspectionClosed;
@@ -47,6 +53,7 @@ namespace VakaOdasi.Room
         public event Action<IInteractable> OnFocusTargetChanged;
         public event Action<CameraViewMode> OnCameraModeChanged;
         public event Action<bool> OnPlayerSeatedChanged;
+        public event Action<string> OnTransientRoomNotice;
 
         public void BindReferences(
             AppCompositionRoot root,
@@ -60,7 +67,9 @@ namespace VakaOdasi.Room
             DeskDrawerInteractable drawer,
             CorkboardInteractable board,
             OfficeTvInteractable tv,
-            RemoteDetectiveTestActor testActor)
+            RemoteDetectiveTestActor testActor,
+            VakaOdasiNetworkClient netClient = null,
+            RemoteNetworkPlayersPresenter netPlayers = null)
         {
             compositionRoot = root;
             playerMotor = motor;
@@ -74,15 +83,33 @@ namespace VakaOdasi.Room
             corkboard = board;
             officeTv = tv;
             remoteTestActor = testActor;
+            networkClient = netClient;
+            remotePlayersPresenter = netPlayers;
         }
 
         private void Start()
         {
             if (compositionRoot == null) compositionRoot = FindAnyObjectByType<AppCompositionRoot>();
+            if (networkClient == null) networkClient = FindAnyObjectByType<VakaOdasiNetworkClient>();
+            if (remotePlayersPresenter == null) remotePlayersPresenter = FindAnyObjectByType<RemoteNetworkPlayersPresenter>();
+
             if (compositionRoot != null)
             {
                 compositionRoot.InitializeIfNeeded();
                 compositionRoot.OnSettingsApplied += HandleSettingsApplied;
+                compositionRoot.Services.AnnotationStore.OnLocalOperationRecorded += HandleLocalAnnotationOpRecorded;
+            }
+
+            if (networkClient != null)
+            {
+                networkClient.OnEvidenceAcquireResult += HandleNetworkEvidenceAcquireResult;
+                networkClient.OnSessionExpired += HandleNetworkSessionExpired;
+                networkClient.OnRoomSnapshotUpdated += HandleNetworkSnapshotForHeldState;
+            }
+
+            if (remotePlayersPresenter != null && networkClient != null && compositionRoot != null)
+            {
+                remotePlayersPresenter.Configure(networkClient, compositionRoot.Services.CharacterCatalog, documents, remoteTestActor);
             }
 
             BuildOrRefreshLocalPlayerBody();
@@ -149,11 +176,27 @@ namespace VakaOdasi.Room
         private void Update()
         {
             UpdateLocalBodyAnimation();
+            BroadcastNetworkPoseIfActive();
         }
 
         private void OnDestroy()
         {
-            if (compositionRoot != null) compositionRoot.OnSettingsApplied -= HandleSettingsApplied;
+            if (compositionRoot != null)
+            {
+                compositionRoot.OnSettingsApplied -= HandleSettingsApplied;
+                if (compositionRoot.Services != null && compositionRoot.Services.AnnotationStore != null)
+                {
+                    compositionRoot.Services.AnnotationStore.OnLocalOperationRecorded -= HandleLocalAnnotationOpRecorded;
+                }
+            }
+
+            if (networkClient != null)
+            {
+                networkClient.OnEvidenceAcquireResult -= HandleNetworkEvidenceAcquireResult;
+                networkClient.OnSessionExpired -= HandleNetworkSessionExpired;
+                networkClient.OnRoomSnapshotUpdated -= HandleNetworkSnapshotForHeldState;
+            }
+
             if (playerMotor != null) playerMotor.OnSeatedStateChanged -= HandleMotorSeatedChanged;
             if (interactionScanner != null) interactionScanner.OnTargetChanged -= HandleTargetChanged;
             if (cameraDirector != null) cameraDirector.OnModeChanged -= HandleCameraModeChanged;
@@ -177,6 +220,32 @@ namespace VakaOdasi.Room
             if (corkboard != null) corkboard.OnCorkboardFocusRequested -= EnterCorkboardFocus;
         }
 
+        private void BroadcastNetworkPoseIfActive()
+        {
+            if (!isInExplorationMode || networkClient == null || !networkClient.IsInRoom || !networkClient.IsAuthenticated || playerMotor == null)
+            {
+                return;
+            }
+
+            if (Time.unscaledTime < nextPoseSendTime) return;
+            nextPoseSendTime = Time.unscaledTime + 0.07f; // ~14 Hz
+
+            int anim = (int)ComputeCurrentLocalAnimState();
+            networkClient.SendLocalPose(
+                playerMotor.transform.position,
+                playerMotor.transform.eulerAngles.y,
+                anim,
+                playerMotor.IsSeated ? playerMotor.ActiveChairId : string.Empty);
+        }
+
+        private DetectiveAnimState ComputeCurrentLocalAnimState()
+        {
+            if (currentlyHeldDocument != null) return DetectiveAnimState.Read;
+            if (playerMotor != null && playerMotor.IsSeated) return DetectiveAnimState.Seated;
+            if (playerMotor != null && playerMotor.CurrentSpeedNormalized > 0.1f) return DetectiveAnimState.Walk;
+            return DetectiveAnimState.Idle;
+        }
+
         private void HandleSettingsApplied(UserSettingsData settings)
         {
             BuildOrRefreshLocalPlayerBody();
@@ -186,6 +255,18 @@ namespace VakaOdasi.Room
         {
             if (playerMotor == null || compositionRoot == null) return;
             string charId = compositionRoot.Services.SettingsStore.Current.SelectedCharacterId;
+            if (networkClient != null && networkClient.IsInRoom && networkClient.LatestSnapshot != null)
+            {
+                for (int i = 0; i < networkClient.LatestSnapshot.members.Count; i++)
+                {
+                    if (networkClient.LatestSnapshot.members[i].memberId == networkClient.LocalMemberId)
+                    {
+                        charId = networkClient.LatestSnapshot.members[i].characterId;
+                        break;
+                    }
+                }
+            }
+
             DetectiveCharacterDefinition def = compositionRoot.Services.CharacterCatalog.GetById(charId);
             if (def == null) return;
 
@@ -200,7 +281,6 @@ namespace VakaOdasi.Room
                 localPlayerBodyRig.RebuildWithDefinition(def);
             }
 
-            // 1. şahıs modunda kameranın kendi kafasının içini görmemesi için yalnızca 3. şahıs doğrulama modunda göster
             bool showSelfBody = cameraDirector != null && cameraDirector.CurrentMode == CameraViewMode.ThirdPersonSelfVerify;
             localPlayerBodyRig.gameObject.SetActive(showSelfBody);
         }
@@ -289,6 +369,7 @@ namespace VakaOdasi.Room
         public void EnterExploration()
         {
             isInExplorationMode = true;
+            BuildOrRefreshLocalPlayerBody();
             cameraDirector?.EnterExploration();
         }
 
@@ -300,6 +381,13 @@ namespace VakaOdasi.Room
         public void ExitToMainMenu()
         {
             ReleaseHeldDocument();
+            awaitingServerEvidenceAck = false;
+            if (networkClient != null && networkClient.IsInRoom)
+            {
+                networkClient.RequestLeaveRoomIntentional();
+            }
+            remotePlayersPresenter?.ClearAllRemoteAvatars();
+
             if (playerMotor != null && playerMotor.IsSeated)
             {
                 playerMotor.StandUp();
@@ -320,7 +408,7 @@ namespace VakaOdasi.Room
 
         public void TriggerFocusedInteraction()
         {
-            if (!isInExplorationMode || IsInspectingDocument) return;
+            if (!isInExplorationMode || IsInspectingDocument || awaitingServerEvidenceAck) return;
             interactionScanner?.TriggerInteract();
         }
 
@@ -345,18 +433,114 @@ namespace VakaOdasi.Room
 
         private void HandleDocumentInspectRequested(InspectableDocument doc)
         {
-            if (doc == null || compositionRoot == null) return;
+            if (doc == null || compositionRoot == null || currentlyHeldDocument != null || awaitingServerEvidenceAck) return;
+
+            // AŞAMA 3 CANLI ODA MODU: Belge istemcide doğrudan açılmaz; önce sunucu atomik kilidi beklenir!
+            if (networkClient != null && networkClient.IsInRoom)
+            {
+                if (!networkClient.IsAuthenticated)
+                {
+                    OnTransientRoomNotice?.Invoke("Sunucu bağlantısı bekleniyor...");
+                    return;
+                }
+
+                if (networkClient.LatestSnapshot != null && networkClient.LatestSnapshot.phase == RoomLifecyclePhase.Expired)
+                {
+                    OnTransientRoomNotice?.Invoke("Dosya düştü. Yeni işlem yapılamaz.");
+                    return;
+                }
+
+                awaitingServerEvidenceAck = true;
+                Vector3 pos = playerMotor != null ? playerMotor.transform.position : Vector3.zero;
+                networkClient.RequestAcquireEvidence(doc.InteractableId, pos, hasClearLineOfSight: true);
+                return;
+            }
+
+            // Çevrim dışı yerel keşif modu
             if (!compositionRoot.Services.EvidenceService.TryPickUp(doc.InteractableId))
             {
                 return;
             }
 
+            OpenApprovedDocumentLocally(doc);
+        }
+
+        private void HandleNetworkEvidenceAcquireResult(AcquireEvidenceResultPayload res)
+        {
+            awaitingServerEvidenceAck = false;
+            if (res == null) return;
+
+            if (!res.success)
+            {
+                // Örn: "Bu belgeyi Deniz inceliyor"
+                OnTransientRoomNotice?.Invoke(string.IsNullOrEmpty(res.message) ? "Belge şu anda alınamıyor." : res.message);
+                return;
+            }
+
+            InspectableDocument doc = FindDocumentById(res.evidenceId);
+            if (doc == null) return;
+
+            compositionRoot.Services.EvidenceService.TryPickUp(doc.InteractableId);
+            compositionRoot.Services.AnnotationStore.StartNewSession(networkClient.ActiveRoomSessionId, networkClient.LocalMemberId);
+            compositionRoot.Services.AnnotationStore.ImportServerOperationHistory(
+                networkClient.ActiveRoomSessionId,
+                doc.InteractableId,
+                res.annotationHistory);
+
+            OpenApprovedDocumentLocally(doc);
+        }
+
+        private void OpenApprovedDocumentLocally(InspectableDocument doc)
+        {
             currentlyHeldDocument = doc;
             doc.MoveToHoldAnchor(documentHoldAnchor);
             localPlayerBodyRig?.PlayPickUp(doc.DocumentTitle, DetectiveAnimState.Read);
             audioController?.PlayPaperSound();
             SetExplorationControlsLocked(true);
             OnDocumentInspectionOpened?.Invoke(doc);
+        }
+
+        private void HandleLocalAnnotationOpRecorded(string evidenceId, AnnotationOperationRecord op)
+        {
+            if (networkClient != null && networkClient.IsInRoom && networkClient.IsAuthenticated && currentlyHeldDocument != null &&
+                currentlyHeldDocument.InteractableId == evidenceId)
+            {
+                networkClient.SubmitAnnotationOperation(evidenceId, op);
+            }
+        }
+
+        private void HandleNetworkSnapshotForHeldState(RoomStateSnapshotDto snap)
+        {
+            if (snap == null || currentlyHeldDocument == null || networkClient == null) return;
+
+            // Sunucu kopma toleransı (15s) dolduğu veya süre bittiği için belgeyi geri aldıysa istemcide de güvenli yerine bırak
+            for (int i = 0; i < snap.evidenceLocks.Count; i++)
+            {
+                EvidenceLockStateDto lk = snap.evidenceLocks[i];
+                if (lk.evidenceId == currentlyHeldDocument.InteractableId &&
+                    lk.holderMemberId != networkClient.LocalMemberId)
+                {
+                    ForceCloseHeldDocumentWithoutNetworkSend();
+                    break;
+                }
+            }
+        }
+
+        private void HandleNetworkSessionExpired(SessionExpiredPayload exp)
+        {
+            ForceCloseHeldDocumentWithoutNetworkSend();
+            SetExplorationControlsLocked(true);
+        }
+
+        private void ForceCloseHeldDocumentWithoutNetworkSend()
+        {
+            if (currentlyHeldDocument == null) return;
+            InspectableDocument doc = currentlyHeldDocument;
+            currentlyHeldDocument = null;
+            doc.ReturnToHome();
+            localPlayerBodyRig?.PlayRelease();
+            compositionRoot?.Services?.EvidenceService?.TryRelease(doc.InteractableId);
+            OnDocumentInspectionClosed?.Invoke();
         }
 
         public void ReleaseHeldDocument()
@@ -368,6 +552,10 @@ namespace VakaOdasi.Room
             doc.ReturnToHome();
             localPlayerBodyRig?.PlayRelease();
             compositionRoot?.Services?.EvidenceService?.TryRelease(doc.InteractableId);
+            if (networkClient != null && networkClient.IsInRoom)
+            {
+                networkClient.RequestReleaseEvidence(doc.InteractableId);
+            }
             audioController?.PlayPaperSound();
             OnDocumentInspectionClosed?.Invoke();
 
@@ -376,6 +564,16 @@ namespace VakaOdasi.Room
             {
                 SetExplorationControlsLocked(false);
             }
+        }
+
+        private InspectableDocument FindDocumentById(string id)
+        {
+            if (documents == null || string.IsNullOrEmpty(id)) return null;
+            for (int i = 0; i < documents.Length; i++)
+            {
+                if (documents[i] != null && documents[i].InteractableId == id) return documents[i];
+            }
+            return null;
         }
 
         public void EnterCorkboardFocus()

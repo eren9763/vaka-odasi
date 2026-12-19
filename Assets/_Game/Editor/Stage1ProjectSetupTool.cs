@@ -14,6 +14,7 @@ using VakaOdasi.Audio;
 using VakaOdasi.Core;
 using VakaOdasi.Data;
 using VakaOdasi.Interaction;
+using VakaOdasi.Networking;
 using VakaOdasi.Player;
 using VakaOdasi.Room;
 using VakaOdasi.UI;
@@ -714,6 +715,10 @@ namespace VakaOdasi.Editor
             InteractionScanner scanner = systemsGo.AddComponent<InteractionScanner>();
             scanner.ConfigureCamera(mainCam);
 
+            VakaOdasiNetworkClient netClient = systemsGo.AddComponent<VakaOdasiNetworkClient>();
+            RemoteNetworkPlayersPresenter netPlayers = systemsGo.AddComponent<RemoteNetworkPlayersPresenter>();
+            netPlayers.Configure(netClient, catalog, new[] { docA, docB, docC }, testActor);
+
             RoomExplorationController exploration = systemsGo.AddComponent<RoomExplorationController>();
             exploration.BindReferences(
                 compRoot,
@@ -727,7 +732,9 @@ namespace VakaOdasi.Editor
                 drawerInteractable,
                 corkInteractable,
                 tvInteractable,
-                testActor);
+                testActor,
+                netClient,
+                netPlayers);
 
             // 11. CANVAS VE EVENTSYSTEM
             GameObject esGo = new GameObject("EventSystem", typeof(EventSystem), typeof(InputSystemUIInputModule));

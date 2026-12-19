@@ -1,36 +1,31 @@
-# Teknik Mimari — Vaka Odası
+# Teknik Mimari — Vaka Odası (Aşama 3 Güncellemesi)
 
-## 1. Mimari İlkeler
-- Tek bir dev `GameManager` yoktur. Sorumluluklar **Core**, **Data**, **Services**, **Player**, **Interaction**, **Room**, **UI**, **Audio** ve **Dev** katmanlarına ayrılmıştır.
-- Görünüm (`UI` / `Room`), oyun kuralları (`Interaction` / `Player`), veri (`Data`) ve servis bağımlılıkları (`Services`) arayüzlerle ayrılır.
-- Ağ servisleri tamamen kapalıyken keşif sahnesi tek başına çalışır.
-- Yerel örnek/önizleme verileri (`DeveloperPreviewData`) üretim servislerinden ayrı tutulur ve yalnızca geliştirme derlemelerinde erişilir.
-- Tekrarlı sahne yüklemelerinde yinelenen servis, `AudioListener` veya olay aboneliği oluşmaz (`AppCompositionRoot` yaşam döngüsü tek noktadan yönetilir ve sahne kapanışında tüm abonelikler temizlenir).
+## 1. Resmi Unity 6 Ağ Paketleri Doğrulaması ve Seçim Gerekçesi
+Unity 6 (`6000.0 LTS` / `6000.x`) resmi belgelerinden doğrulanan paketler:
+- **Netcode for GameObjects (`com.unity.netcode.gameobjects` `2.1.x`)**
+- **Unity Transport (`com.unity.transport` `2.7.5`)** — UDP ve WebSocket taşıma desteği
+- **Multiplayer Services SDK (`com.unity.services.multiplayer` `1.1.x`)** — Eski bağımsız Lobby/Relay paketlerinin yerini alan birleşik Sessions/Lobby/Relay API'si.
 
-## 2. Servis Sınırları
-| Arayüz | Aşama 1 Uygulaması | Aşama 2+ Hedefi |
+**Neden Otomatik Olarak Birlikte Zorunlu Tutulmadı ve Relay Neden Kalıcı Sunucu Yerine Konmadı?**
+1. **Relay P2P Sınırı:** Relay bir oyun sunucusu değildir; oyunculardan birinin telefonunu "Listen Server / Host" yapan NAT geçiş tünelidir. Mobil ağda oda sahibinin telefonu kapandığında veya uygulama arka plana düştüğünde P2P host kesilir; host migration sırasında bile istemci saatinden bağımsız oturum süresi (`startAt` / `expiresAt`), gizli oda şifre doğrulaması ve atomik tekil delil kilidi (`holdId` + `holdVersion`) güvenli biçimde garanti edilemez.
+2. **Bağımsız İnce Otoriter Sunucu (`DedicatedServerHost` + `AuthoritativeRoomServerEngine`):**
+   Oyun otoritesi oyuncu telefonlarından tamamen ayrı bir sunucu sürecinde çalışır. Oda sahibinin telefonu kapansa dahi sunucu odayı yaşatır, yönetici rolünü kalan uygun oyuncuya aktarır ve oturum saati sıfırlanmaz.
+3. **Çapraz Platform WebSocket Taşıması (`CrossPlatformWebSocketTransport`):**
+   Hem **WebGL tarayıcısı** (`VakaOdasiWebSocket.jslib`) hem **Android / Masaüstü** (`.NET ClientWebSocket`) aynı `ws://` / `wss://` sunucusuna bağlanır. Taşıma katmanı `INetworkClientTransport` arayüzü arkasında izole edildiği için gerektiğinde Unity Transport (`com.unity.transport`) veya NGO adaptörüyle değiştirilebilir.
+
+## 2. Dörtlü Sorumluluk Ayrımı
+| Sorumluluk | Arayüz / Sınıf | Görev ve Güvenlik Sınırı |
 |---|---|---|
-| `IRoomService` | `LocalOfflineRoomService` (gerçek boş katalog, canlı ağ isteği yok) | Çok oyunculu oda/lobi sunucusu |
-| `IEvidenceService` | `LocalEvidenceService` (3 test belgesi, tek elde 1 belge kuralı) | Sunucu otoriter belge sahipliği & senkronizasyon |
-| `IAnnotationStore` | `LocalStubAnnotationStore` (Aşama 1'de devre dışı, araç yerleşimi hazır) | Gerçek zamanlı vektör/işaretleme senkronizasyonu |
-| `ISessionClock` | `FreeExplorationClock` (`Serbest keşif` modu) | Oturum süresi ve senkronize zamanlayıcı |
-| `ICommunicationService` | `OfflineCommunicationService` (`Çevrim dışı`, mikrofon izni istemez) | Sesli sohbet ve metin kanalı |
-| `IEntitlementService` | `LocalNoCatalogEntitlementService` (`Henüz yayımlanmış dava yok`) | Satın alma / dava paketi yetkilendirmesi |
-| `ISettingsStore` | `PlayerPrefsSettingsStore` (yerel ayar ve profil kaydı) | Cihaz + isteğe bağlı bulut senkronizasyonu |
+| **1. Kimlik Doğrulama** | `ISessionAuthAuthority` (`SessionAuthAuthority`) | Oturum kimliği (`memberId`) ve imzalı yetki jetonu (`authToken`) üretir. Oda kodunu tek başına yetki kabul etmez. |
+| **2. Oda Keşfi** | `IRoomDirectoryAuthority` | Yalnızca açık (`isPublic == true`) ve aktif odaları listeler. Özel odalar ve şifre verileri keşif katmanına asla çıkmaz. |
+| **3. Bağlantı Taşıma** | `INetworkClientTransport` (`CrossPlatformWebSocketTransport`) | Ham çerçeve iletimi, kopma algılama, gecikme/paket kaybı enjeksiyonu. Oyun kuralı içermez. |
+| **4. Oyun Otoritesi** | `AuthoritativeRoomServerEngine` | PBKDF2-SHA256 şifre doğrulama + deneme sınırı, 6 koltuk, atomik karakter ve delil kilitleri (`holdId`/`holdVersion`), ortak not günlüğü, 15s/120s kopma toleransları ve `startAt`/`expiresAt` oturum sayacı. |
 
-## 3. Sahne ve Akış Yapısı
-- **Tek 3D Dünya Devamlılığı:** `InvestigationRoom.unity` sahnesi hem ana menüyü (masa hizası sinematik kamera) hem de birinci şahıs keşif modunu barındırır. `Bootstrap.unity` yalnızca temel başlangıç ve sahne geçişini yürütür (tekil yükleme garantisi).
-- **Kamera Geçişi:** `RoomCameraDirector`, ana menü kamerasından birinci şahıs oyuncu kamerasına yumuşak geçiş yapar; oyuncu dokunarak veya tuşla geçişi atlayabilir. Hareket azaltma (`ReduceMotion`) açıkken geçiş anında/kısa çapraz geçişle tamamlanır.
+## 3. Sunucu Sağlayıcısı, Devamlı Maliyet ve Dağıtım Seçenekleri (Ürün Sahibi Onayı Bekleyen Karar)
+Canlı internet dağıtımı için üç seçenek değerlendirilmiştir (onay olmadan bulut hesabı veya harcama başlatılmamıştır):
 
-## 4. Etkileşim ve Fizik Kuralları
-- **Oyuncu Hareketi:** `CharacterController` tabanlı çarpışma (duvardan geçme ve mobilyaya takılmayı önleyen uygun yarıçap `0.32m` ve `stepOffset`).
-- **Görüş Hattı ve Öncelik:** `InteractionScanner`, kamera merkezinden fiziksel `Physics.SphereCast` + duvar engel kontrolü (`Physics.Linecast`) uygular. Duvarın veya kapalı çekmecenin arkasındaki belge alınamaz.
-- **Belge Taşıma:** Bir oyuncu aynı anda yalnızca 1 taşınabilir belge tutabilir (`IEvidenceService.HeldDocumentId`). Belge alındığında yumuşakça ele/inceleme kamerasına yaklaşır, yürüyüş ve bakış kilitlenir, bırakıldığında orijinal konum ve rotasyonuna geri döner.
-- **Giriş Çakışması Önleme:** UI üzerindeki dokunuşlar (`EventSystem.IsPointerOverGameObject` + özel dokunmatik bölge ayrımı) kamera bakışına geçmez; sol başparmak joystick ile sağ bakış alanı çoklu dokunmayı (multi-touch fingerId takibi) destekler.
-
-## 5. Android ve Performans Bütçesi
-- **Hedef Platform:** Android, ARM64 (IL2CPP), yalnızca yatay iki yön (`LandscapeLeft`, `LandscapeRight`).
-- **Derleme Çıktısı:** Geliştirme için APK, ileride dağıtım için imzalı AAB.
-- **Performans Hedefi (Ölçülecek):** Orta sınıf referans telefonda sürdürülebilir 30 FPS, güçlü cihazlarda isteğe bağlı 60 FPS.
-- **Kalite Kademeleri:** Düşük / Orta / Yüksek (gölge çözünürlüğü, MSAA, render ölçeği, doku mipmap limiti).
-- **Bellek ve Tahsis Disiplini:** Ana döngüde (`Update`) GC tahsisinden kaçınılır; görünmeyen videolar çözülmez; yüksek çözünürlüklü belgeler yalnızca aktif incelemede yüklenir.
+| Seçenek | Mimari | Tahmini Devamlı Maliyet | Avantaj / Dezavantaj |
+|---|---|---|---|
+| **A. Hafif Konteyner Otoriter C# Sunucu (Önerilen)** | `AuthoritativeRoomServerEngine` (.NET Linux Docker + TLS/Caddy `wss://`) — örn. Hetzner / DigitalOcean / AWS Lightsail (Frankfurt veya İstanbul) | **~6 – 15 USD / ay** sabit (2 vCPU / 4 GB RAM tek düğümde aynı anda 200+ aktif 6 kişilik oda taşır) | Oda başına headless Unity süreci açmadığı için RAM tüketimi oda başına < 5 MB'tır; maliyet çok düşüktür, WebGL + Android aynı anda bağlanır. |
+| **B. Unity Multiplay Hosting + MPS Sessions** | Her oda/oturum için tam Linux Headless Unity Server süreci | Kullanım bazlı + minimum filo maliyeti (**~50 – 200+ USD / ay**) | Resmi Unity Dashboard orkestrasyonu vardır ancak oda başına ~400 MB RAM tükettiği için birim maliyeti yüksektir. |
+| **C. Yönetilen PaaS Konteyner (Fly.io / Google Cloud Run WebSockets)** | Otomatik ölçeklenen Docker konteyneri (`min_machines=1`) | **~10 – 30 USD / ay** | Sunucu bakımı minimumdur; kalıcı bellek içi odalar için tekil/bölgesel sticky routing gerektirir. |

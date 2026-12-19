@@ -67,6 +67,8 @@ namespace VakaOdasi.Services
         void SavePageSnapshot(string evidenceId, string pageId, byte[] pngBytes);
         PageSnapshotRecord GetLatestSnapshot(string evidenceId, string pageId);
         void FlushBeforeRelease(string evidenceId, string pageId, byte[] finalSnapshotPng = null);
+        void ImportServerOperationHistory(string sessionId, string evidenceId, IReadOnlyList<Networking.NetAnnotationOpDto> serverOps);
+        event Action<string, AnnotationOperationRecord> OnLocalOperationRecorded;
         void ClearAll();
     }
 
