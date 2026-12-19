@@ -38,19 +38,37 @@ namespace VakaOdasi.Editor
         public static void PrepareCloudBuild()
         {
             Debug.Log("[Vaka Odasi] Unity Build Automation Pre-Export başlatıldı...");
-            RunStage1Setup();
-            Debug.Log("[Vaka Odasi] Unity Build Automation Pre-Export tamamlandı.");
+            try
+            {
+                RunStage1Setup();
+                Debug.Log("[Vaka Odasi] Unity Build Automation Pre-Export başarıyla tamamlandı.");
+            }
+            catch (System.Exception ex)
+            {
+                Debug.LogError($"[Vaka Odasi] PrepareCloudBuild HATASI: {ex}");
+                throw;
+            }
         }
 
         [MenuItem("Vaka Odasi/Setup/Run Stage 1 Setup", priority = 1)]
         public static void RunStage1Setup()
         {
+            Debug.Log("[Vaka Odasi] Step 1/8: EnsureFolders");
             EnsureFolders();
+
+            Debug.Log("[Vaka Odasi] Step 2/8: EnsureUrpPipelineAsset");
             EnsureUrpPipelineAsset();
+
+            Debug.Log("[Vaka Odasi] Step 3/8: EnsureFallbackTmpFontAsset");
             EnsureFallbackTmpFontAsset();
+
+            Debug.Log("[Vaka Odasi] Step 4/8: EnsureBothInputHandlersEnabled");
             EnsureBothInputHandlersEnabled();
+
+            Debug.Log("[Vaka Odasi] Step 5/8: ConfigurePortraitsAsSprites");
             ConfigurePortraitsAsSprites();
 
+            Debug.Log("[Vaka Odasi] Step 6/8: Brand & CharacterCatalog");
             ProjectBrandConfig brand = LoadOrCreateAsset<ProjectBrandConfig>($"{DataFolder}/BrandConfig.asset");
             CharacterCatalog catalog = LoadOrCreateAsset<CharacterCatalog>($"{DataFolder}/CharacterCatalog.asset");
             if (catalog.Characters == null || catalog.Characters.Count != 12)
@@ -60,12 +78,14 @@ namespace VakaOdasi.Editor
             BindPortraitSpritesToCatalog(catalog);
             EditorUtility.SetDirty(catalog);
 
+            Debug.Log("[Vaka Odasi] Step 7/8: ApplyAndroidAndPlayerSettings");
             ApplyAndroidAndPlayerSettings(brand);
             AssetDatabase.SaveAssets();
 
             string bootstrapScenePath = $"{ScenesFolder}/Bootstrap.unity";
             string roomScenePath = $"{ScenesFolder}/InvestigationRoom.unity";
 
+            Debug.Log("[Vaka Odasi] Step 8/8: BuildScenes & ConfigureBuildScenes");
             BuildBootstrapScene(bootstrapScenePath);
             BuildInvestigationRoomScene(roomScenePath, brand, catalog);
             ConfigureBuildScenes(bootstrapScenePath, roomScenePath);
@@ -182,71 +202,106 @@ namespace VakaOdasi.Editor
 
         private static void EnsureUrpPipelineAsset()
         {
-            if (GraphicsSettings.defaultRenderPipeline != null)
+            try
             {
-                return;
+                if (GraphicsSettings.defaultRenderPipeline != null)
+                {
+                    return;
+                }
+
+                string urpPath = $"{DataFolder}/VakaOdasi_URP.asset";
+                string rendererPath = $"{DataFolder}/VakaOdasi_URP_Renderer.asset";
+
+                UniversalRenderPipelineAsset urpAsset = AssetDatabase.LoadAssetAtPath<UniversalRenderPipelineAsset>(urpPath);
+                if (urpAsset == null)
+                {
+                    UniversalRendererData rendererData = ScriptableObject.CreateInstance<UniversalRendererData>();
+                    AssetDatabase.CreateAsset(rendererData, rendererPath);
+                    urpAsset = UniversalRenderPipelineAsset.Create(rendererData);
+                    if (urpAsset != null)
+                    {
+                        AssetDatabase.CreateAsset(urpAsset, urpPath);
+                    }
+                }
+
+                if (urpAsset != null)
+                {
+                    GraphicsSettings.defaultRenderPipeline = urpAsset;
+                    QualitySettings.renderPipeline = urpAsset;
+                }
             }
-
-            string urpPath = $"{DataFolder}/VakaOdasi_URP.asset";
-            string rendererPath = $"{DataFolder}/VakaOdasi_URP_Renderer.asset";
-
-            UniversalRenderPipelineAsset urpAsset = AssetDatabase.LoadAssetAtPath<UniversalRenderPipelineAsset>(urpPath);
-            if (urpAsset == null)
+            catch (System.Exception ex)
             {
-                UniversalRendererData rendererData = ScriptableObject.CreateInstance<UniversalRendererData>();
-                AssetDatabase.CreateAsset(rendererData, rendererPath);
-                urpAsset = UniversalRenderPipelineAsset.Create(rendererData);
-                AssetDatabase.CreateAsset(urpAsset, urpPath);
+                Debug.LogWarning($"[Vaka Odasi] URP asset otomatik kurulumunda uyarı: {ex.Message}");
             }
-
-            GraphicsSettings.defaultRenderPipeline = urpAsset;
-            QualitySettings.renderPipeline = urpAsset;
         }
 
         private static void EnsureFallbackTmpFontAsset()
         {
-            string fontAssetPath = "Assets/_Game/Resources/VakaOdasiFallbackFont.asset";
-            if (AssetDatabase.LoadAssetAtPath<TMP_FontAsset>(fontAssetPath) != null)
+            try
             {
-                return;
-            }
-
-            Font builtinFont = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-            if (builtinFont == null)
-            {
-                return;
-            }
-
-            TMP_FontAsset created = TMP_FontAsset.CreateFontAsset(builtinFont);
-            if (created != null)
-            {
-                created.name = "VakaOdasiFallbackFont";
-                AssetDatabase.CreateAsset(created, fontAssetPath);
-                if (created.atlasTexture != null)
+                string fontAssetPath = "Assets/_Game/Resources/VakaOdasiFallbackFont.asset";
+                if (AssetDatabase.LoadAssetAtPath<TMP_FontAsset>(fontAssetPath) != null)
                 {
-                    AssetDatabase.AddObjectToAsset(created.atlasTexture, created);
+                    return;
                 }
-                if (created.material != null)
+
+                // Batch/headless ortamda TMP shader veya TMP_Settings henüz hazır değilse NRE önle.
+                Shader tmpShader = Shader.Find("TextMeshPro/Mobile/Distance Field") ?? Shader.Find("TextMeshPro/Distance Field");
+                if (tmpShader == null)
                 {
-                    AssetDatabase.AddObjectToAsset(created.material, created);
+                    Debug.LogWarning("[Vaka Odasi] TMP Distance Field shader bulunamadı; fallback font runtime'da oluşturulacak.");
+                    return;
                 }
+
+                Font builtinFont = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+                if (builtinFont == null)
+                {
+                    return;
+                }
+
+                TMP_FontAsset created = TMP_FontAsset.CreateFontAsset(builtinFont);
+                if (created != null)
+                {
+                    created.name = "VakaOdasiFallbackFont";
+                    AssetDatabase.CreateAsset(created, fontAssetPath);
+                    if (created.atlasTexture != null)
+                    {
+                        AssetDatabase.AddObjectToAsset(created.atlasTexture, created);
+                    }
+                    if (created.material != null)
+                    {
+                        AssetDatabase.AddObjectToAsset(created.material, created);
+                    }
+                }
+            }
+            catch (System.Exception ex)
+            {
+                Debug.LogWarning($"[Vaka Odasi] Fallback TMP font üretiminde uyarı (runtime fallback kullanılacak): {ex.Message}");
             }
         }
 
         private static void EnsureBothInputHandlersEnabled()
         {
-            Object[] assets = AssetDatabase.LoadAllAssetsAtPath("ProjectSettings/ProjectSettings.asset");
-            if (assets == null || assets.Length == 0)
+            try
             {
-                return;
-            }
+                Object[] assets = AssetDatabase.LoadAllAssetsAtPath("ProjectSettings/ProjectSettings.asset");
+                if (assets == null || assets.Length == 0 || assets[0] == null)
+                {
+                    return;
+                }
 
-            SerializedObject playerSettingsSo = new SerializedObject(assets[0]);
-            SerializedProperty prop = playerSettingsSo.FindProperty("activeInputHandler");
-            if (prop != null && prop.intValue != 2)
+                SerializedObject playerSettingsSo = new SerializedObject(assets[0]);
+                SerializedProperty prop = playerSettingsSo.FindProperty("activeInputHandler");
+                if (prop != null && prop.intValue != 2)
+                {
+                    prop.intValue = 2; // Both (Input Manager + Input System Package)
+                    playerSettingsSo.ApplyModifiedPropertiesWithoutUndo();
+                }
+            }
+            catch (System.Exception ex)
             {
-                prop.intValue = 2; // Both (Input Manager + Input System Package)
-                playerSettingsSo.ApplyModifiedPropertiesWithoutUndo();
+                Debug.LogWarning($"[Vaka Odasi] activeInputHandler ayarlanamadı: {ex.Message}");
             }
         }
 
@@ -516,8 +571,10 @@ namespace VakaOdasi.Editor
 
             AppCompositionRoot compRoot = systemsGo.AddComponent<AppCompositionRoot>();
             SerializedObject compSo = new SerializedObject(compRoot);
-            compSo.FindProperty("brandConfig").objectReferenceValue = brand;
-            compSo.FindProperty("characterCatalog").objectReferenceValue = catalog;
+            SerializedProperty brandProp = compSo.FindProperty("brandConfig");
+            if (brandProp != null) brandProp.objectReferenceValue = brand;
+            SerializedProperty catalogProp = compSo.FindProperty("characterCatalog");
+            if (catalogProp != null) catalogProp.objectReferenceValue = catalog;
             compSo.ApplyModifiedPropertiesWithoutUndo();
 
             RoomAudioController audioController = systemsGo.AddComponent<RoomAudioController>();
@@ -642,7 +699,16 @@ namespace VakaOdasi.Editor
             Material existing = AssetDatabase.LoadAssetAtPath<Material>(path);
             if (existing != null) return existing;
 
-            Shader shader = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
+            Shader shader = Shader.Find("Universal Render Pipeline/Lit")
+                            ?? Shader.Find("Universal Render Pipeline/Simple Lit")
+                            ?? Shader.Find("Standard")
+                            ?? Shader.Find("Sprites/Default");
+            if (shader == null)
+            {
+                Debug.LogWarning($"[Vaka Odasi] Uygun shader bulunamadı ({name}); varsayılan materyal kullanılacak.");
+                return null;
+            }
+
             Material mat = new Material(shader);
             mat.color = color;
             if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", color);
